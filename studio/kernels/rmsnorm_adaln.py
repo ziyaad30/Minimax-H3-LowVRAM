@@ -58,9 +58,8 @@ def rmsnorm_adaln(
         raise ValueError(f"x must have shape [tokens,{HIDDEN}]")
     if weight.shape != (HIDDEN,) or scale.shape != x.shape or shift.shape != x.shape:
         raise ValueError("RMSNorm weight or AdaLN scale/shift shape mismatch")
-    if not (x.is_contiguous() and weight.is_contiguous()
-            and scale.is_contiguous() and shift.is_contiguous()):
-        raise ValueError("Fused RMSNorm/AdaLN inputs must be contiguous")
+    if not x.is_contiguous() or not weight.is_contiguous():
+        raise ValueError("Fused RMSNorm/AdaLN x and weight must be contiguous")
     if not eps > 0:
         raise ValueError("eps must be positive")
 
