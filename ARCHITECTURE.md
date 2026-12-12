@@ -472,3 +472,10 @@ Confirmed in this reference test:
 Scope: this validates the implemented block-0 reference path on a tiny deterministic sequence. It does not yet establish full-model correctness, all 50 blocks, production sequence lengths, token-refiner/final-layer correctness, or end-to-end FL2VA generation.
 
 Next engineering milestone: validate the block implementation against an independent trusted reference where possible, then scale sequence length and modality layout while measuring attention memory, host working set, decode/cache costs and CUDA peak. Keep all temporary validation under `tools/`; do not make the final Studio app depend on these scripts.
+
+
+### Next validation step — increase mixed-modality sequence length
+
+After the six-token real-weight block-0 smoke test passed, the temporary test was scaled to 64 tokens. The modality tags now use a repeating video/text/audio pattern for arbitrary sequence lengths rather than a six-element hardcoded list. The synthetic position grid was widened to eight columns to avoid repeating the original tiny test layout immediately.
+
+Run `tools/test_block0_reference.py` in PyCharm. This remains a single-block synthetic-input validation; it measures whether attention and streamed projections remain finite at a more meaningful sequence length. Record runtime, peak CUDA VRAM, host working set and checksum. Do not interpret a pass as full FL2VA generation correctness.
