@@ -27,8 +27,9 @@ def _q4k_linear_kernel(
     total = tl.full((256,), 0.0, tl.float32)
     for block in range(BLOCKS_PER_ROW):
         base = (row * BLOCKS_PER_ROW + block) * 144
-        d = tl.load(weights + base + 0).to(tl.float16).to(tl.float32)
-        dmin = tl.load(weights + base + 2).to(tl.float16).to(tl.float32)
+        weights_fp16 = weights.to(tl.pointer_type(tl.float16))
+        d = tl.load(weights_fp16 + base // 2).to(tl.float32)
+        dmin = tl.load(weights_fp16 + base // 2 + 1).to(tl.float32)
 
         a = tl.load(weights + base + 8 + group).to(tl.int32)
         b = tl.load(weights + base + 4 + group).to(tl.int32)
@@ -49,7 +50,7 @@ def _q4k_linear_kernel(
         values = (d * scale * quant - dmin * minimum) * x
         total += values
     result = tl.sum(total, 0)
-    tl.store(output + token * 0 + row * TOKENS + token, result)
+    tl.store(output + token * (tl.num_programs(0)) + row, result)
 
 
 def q4k_linear(weights: torch.Tensor, activations: torch.Tensor) -> torch.Tensor:
