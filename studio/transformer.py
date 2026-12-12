@@ -20,6 +20,11 @@ from typing import Callable
 
 from .adaln_cache import AdaLNPlanCache, PLAN_BYTES
 
+try:
+    from .kernels.rmsnorm_adaln import rmsnorm_adaln as _fused_rmsnorm_adaln
+except ImportError:
+    _fused_rmsnorm_adaln = None
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -28,7 +33,7 @@ from gguf.quants import Q4_K
 
 from management.settings import (
     TRANSFORMER_ROW_TILE, ATTENTION_QUERY_TILE, TRANSFORMER_CLEANUP_INTERVAL,
-    ADALN_CACHE_MAX_MIB,
+    ADALN_CACHE_MAX_MIB, FUSED_RMSNORM_ADALN,
 )
 
 HIDDEN = 5376
@@ -172,6 +177,16 @@ def _read_bf16_vector(tensor, size: int, name: str) -> torch.Tensor:
 
 def _rms_norm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     return x * torch.rsqrt(x.float().square().mean(dim=-1, keepdim=True) + NORM_EPS) * weight
+
+
+def _rms_norm_with_adaln(
+    x: torch.Tensor, weight: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor
+) -> torch.Tensor:
+    if _fused_rmsnorm_adaln is None:
+        raise RuntimeError(
+            "H3_FUSED_RMSNORM_ADALN is enabled, but Triton is unavailable."
+        )
+    return _fused_rmsnorm_adaln(x.contiguous(), weight.contiguous(), scale.contiguous(), shift.contiguous())
 
 
 def _make_rope(position_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -451,13 +466,17 @@ class H3Transformer:
                 timestep_video, timestep_audio, adaln_cache_key,
             )
 
-            normalized = _rms_norm(x, norm1)
-            attn_input = normalized * (1.0 + scale_a) + shift_a
+            if FUSED_RMSNORM_ADALN:
+                attn_input = _rms_norm_with_adaln(x, norm1, scale_a, shift_a)
+            else:
+                normalized = _rms_norm(x, norm1)
+                attn_input = normalized * (1.0 + scale_a) + shift_a
+                del normalized
             qkv = _project_q4k(
                 attn_input, raw["attn.qkv_proj.weight"], 3 * INNER, HIDDEN,
                 "QKV", self.row_tile,
             )
-            del normalized, attn_input
+            del attn_input
             q_raw, k_raw, v_raw = qkv.chunk(3, dim=-1)
             q = _rms_norm(q_raw.reshape(-1, HEADS, HEAD_DIM), q_norm)
             k = _rms_norm(k_raw.reshape(-1, HEADS, HEAD_DIM), k_norm)
@@ -475,9 +494,12 @@ class H3Transformer:
             x = x + gate_a * attn_out
             del attn_out
 
-            normalized = _rms_norm(x, norm2)
-            mlp_input = normalized * (1.0 + scale_m) + shift_m
-            del normalized
+            if FUSED_RMSNORM_ADALN:
+                mlp_input = _rms_norm_with_adaln(x, norm2, scale_m, shift_m)
+            else:
+                normalized = _rms_norm(x, norm2)
+                mlp_input = normalized * (1.0 + scale_m) + shift_m
+                del normalized
             fc1 = _project_q4k(
                 mlp_input, raw["mlp.fc1.weight"], 2 * FFN, HIDDEN,
                 "MLP-FC1", self.row_tile,
