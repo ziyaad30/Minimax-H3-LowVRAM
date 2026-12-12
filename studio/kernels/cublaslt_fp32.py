@@ -47,7 +47,7 @@ def _initialize_msvc_environment() -> None:
             continue
         command = f'call "{vcvars}" >nul && set'
         result = subprocess.run(
-            ["cmd.exe", "/d", "/s", "/c", command],
+            ["cmd.exe", "/d", "/c", command],
             capture_output=True, text=True, errors="replace", check=False,
         )
         if result.returncode != 0:
