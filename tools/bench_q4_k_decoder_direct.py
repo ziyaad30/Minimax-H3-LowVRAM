@@ -32,7 +32,11 @@ TARGETS = {
 
 
 def decode_numpy_direct(raw: np.ndarray) -> np.ndarray:
-    """Decode Q4_K [n,144] directly into [n,256] FP32."""
+    """Decode Q4_K [n,144] directly into [n,256] FP32.
+
+    Adjacent 32-value groups share each packed byte: even groups use its
+    low nibble and odd groups use its high nibble.
+    """
     if raw.dtype != np.uint8 or raw.ndim != 2 or raw.shape[1] != 144:
         raise ValueError("Expected uint8 Q4_K blocks with shape [n,144]")
 
@@ -49,15 +53,26 @@ def decode_numpy_direct(raw: np.ndarray) -> np.ndarray:
     groups = output.reshape(n, 8, 32)
 
     for group in range(8):
-        j = group & 3
+        scale_index = group & 3
+        packed_index = group // 2
         if group < 4:
-            scale = (s0[:, j] & 0x3F).astype(np.float32)
-            minimum = (s1[:, j] & 0x3F).astype(np.float32)
-            quant = (packed_qs[:, j, :] & 0x0F).astype(np.float32)
+            scale = (s0[:, scale_index] & 0x3F).astype(np.float32)
+            minimum = (s1[:, scale_index] & 0x3F).astype(np.float32)
         else:
-            scale = ((s2[:, j] & 0x0F) | ((s0[:, j] >> 2) & 0x30)).astype(np.float32)
-            minimum = ((s2[:, j] >> 4) | ((s1[:, j] >> 2) & 0x30)).astype(np.float32)
-            quant = (packed_qs[:, j, :] >> 4).astype(np.float32)
+            scale = (
+                (s2[:, scale_index] & 0x0F)
+                | ((s0[:, scale_index] >> 2) & 0x30)
+            ).astype(np.float32)
+            minimum = (
+                (s2[:, scale_index] >> 4)
+                | ((s1[:, scale_index] >> 2) & 0x30)
+            ).astype(np.float32)
+
+        packed = packed_qs[:, packed_index, :]
+        if group & 1:
+            quant = (packed >> 4).astype(np.float32)
+        else:
+            quant = (packed & 0x0F).astype(np.float32)
 
         groups[:, group, :] = (
             (d * scale[:, None]) * quant
