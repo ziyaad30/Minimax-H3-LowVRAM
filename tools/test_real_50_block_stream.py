@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gc
 import ctypes
+from ctypes import wintypes
 import os
 import math
 import time
@@ -67,6 +68,9 @@ def trim_host_memory() -> str:
         try:
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+            psapi.EmptyWorkingSet.restype = wintypes.BOOL
             process = kernel32.GetCurrentProcess()
             ok = psapi.EmptyWorkingSet(process)
             return "working-set-trimmed" if ok else f"trim-unavailable:{ctypes.get_last_error()}"
