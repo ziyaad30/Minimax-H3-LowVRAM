@@ -151,5 +151,7 @@ Everything under `tools/` is development-only. These scripts are for audits, par
 - `tools/test_q4_k_triton.py`
 - `tools/bench_q4_k_fp32.py`
 - `tools/bench_q4_k_fp32_chunks.py`
+- `tools/bench_block_fp32_residency.py`
+- `tools/bench_q4_k_decode_stream.py`
 
-The Triton prototype is experimental only and is not part of the selected FP32-first optimization path.
+The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. The current next experiment is row-chunked Q4_K decoding directly into streamed FP32 CUDA linear operations; it must be benchmarked before choosing the runtime weight-loading strategy.
