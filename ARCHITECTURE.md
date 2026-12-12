@@ -626,3 +626,17 @@ Next target: 7680 tokens, a small increment from 7168. Peak PyTorch CUDA allocat
 The temporary reference test is configured for 7680 packed tokens, with video/text/audio modality tags cycling and a 240-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache and attention implementation.
 
 The 7168-token pass reached 2473.0 MiB PyTorch peak CUDA allocation. This next step is intentionally modest. Before running, check total device memory (including display/desktop use); stop if total use approaches 3.5 GiB. Watch system RAM and paging as well.
+
+
+### Block-0 sequence scaling — 7680 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=951
+H3 block-0 real-weight execution: PASS | seq=7680 | modalities=video,text,audio | output=(7680, 5376) | checksum=-13778441.568716 | peak_vram_mb=2648.1
+Resident host FP32 projections=1.436 GiB
+```
+
+The 7680-token mixed-modality real-weight block-0 test completed in 7.4 seconds total. Peak CUDA allocation was 2648.1 MiB; active-block FP32 host projections remained 1.436 GiB. Output validation passed. This is still isolated block-0 execution with deterministic synthetic inputs, not full-model inference.
+
+Next target: 8192 tokens. This is a larger step (+512) to characterize a common sequence-size boundary. Monitor total device memory and stop if it approaches 3.5 GiB; PyTorch peak allocation alone does not include all display/driver allocations.
