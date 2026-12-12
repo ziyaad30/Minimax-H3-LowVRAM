@@ -233,19 +233,11 @@ def main() -> None:
                 raise TypeError(f"Missing/non-Q4_K tensor: {name}")
             raw_weights[suffix] = np.asarray(tensor.data).reshape(-1, 144)
 
-        norm1 = read_bf16_vector(tensors["blocks.{block_index}.norm1.weight"], HIDDEN, "norm1")
-        norm2 = read_bf16_vector(tensors["blocks.{block_index}.norm2.weight"], HIDDEN, "norm2")
-        q_norm = read_bf16_vector(tensors["blocks.{block_index}.attn.q_norm.weight"], HEAD_DIM, "q_norm")
-        k_norm = read_bf16_vector(tensors["blocks.{block_index}.attn.k_norm.weight"], HEAD_DIM, "k_norm")
+        norm1 = read_bf16_vector(tensors[f"blocks.{block_index}.norm1.weight"], HIDDEN, "norm1")
+        norm2 = read_bf16_vector(tensors[f"blocks.{block_index}.norm2.weight"], HIDDEN, "norm2")
+        q_norm = read_bf16_vector(tensors[f"blocks.{block_index}.attn.q_norm.weight"], HEAD_DIM, "q_norm")
+        k_norm = read_bf16_vector(tensors[f"blocks.{block_index}.attn.k_norm.weight"], HEAD_DIM, "k_norm")
         shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = build_modulations(tensors, packed, block_index)
-        rope_cos, rope_sin = make_rope(packed["position_ids"][0])
-        if rope_cos.shape != (seq, 96):
-            raise AssertionError(f"Unexpected RoPE shape: {tuple(rope_cos.shape)}")
-
-        x = hidden[0]
-        del hidden
-        if not torch.isfinite(x).all().item():
-            raise FloatingPointError("Joint input embeddings contain NaN or Inf")
         log(start, f"Input embedding diagnostics | rms={x.float().square().mean().sqrt().item():.5g} max_abs={x.abs().max().item():.5g}")
         for label, tensor in (("AdaLN shift_msa", shift_a), ("AdaLN scale_msa", scale_a),
                               ("AdaLN gate_msa", gate_a), ("AdaLN shift_mlp", shift_m),
@@ -297,20 +289,14 @@ def main() -> None:
         del fc1, gate, up
         ff_out = project_stream(mlp_hidden, raw_weights["mlp.fc2.weight"], HIDDEN, FFN, "MLP-FC2", start)
         del mlp_hidden
-        output = x + gate_m * ff_out.float()
-        del x, ff_out
+        x = x + gate_m * ff_out.float()
+        del ff_out
         torch.cuda.synchronize()
-        if not torch.isfinite(output).all().item():
-            raise FloatingPointError("Block-0 output contains NaN or Inf")
+        if not torch.isfinite(x).all().item():
+            raise FloatingPointError(f"Block-{block_index} output contains NaN or Inf")
         peak = torch.cuda.max_memory_allocated() / 2**20
-        rms = output.float().square().mean().sqrt().item()
-        log(start, f"REAL-EMBEDDINGS BLOCK-{block_index} PASS | output={tuple(output.shape)} rms={rms:.5g} peak_cuda={peak:.0f}MiB")
-        print(
-            f"RESULT text_tokens={text_len} audio_rows=404 video_rows=4608 seq={seq} "
-            f"real_text=PASS real_patch_projections=PASS real_block0=PASS "
-            f"peak_cuda_mb={peak:.1f} elapsed_s={time.perf_counter()-start:.1f}",
-            flush=True,
-        )
+        rms = x.float().square().mean().sqrt().item()
+        log(start, f"BLOCK-{block_index} PASS | output={tuple(x.shape)} rms={rms:.5g} peak_cuda={peak:.0f}MiB")
 
     peak = torch.cuda.max_memory_allocated() / 2**20
     final_rms = x.float().square().mean().sqrt().item()
