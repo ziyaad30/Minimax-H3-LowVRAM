@@ -28,7 +28,7 @@ MODEL_PATH = Path(
     r"\minimax_h3_fl2va_pruned-Q4_K.gguf"
 )
 BLOCK_ID = 0
-SEQUENCE_LENGTH = 6144
+SEQUENCE_LENGTH = 7168
 ROW_CHUNK = 512
 DECODE_WORKERS = 8
 MAX_PENDING = DECODE_WORKERS
@@ -245,8 +245,8 @@ def main() -> None:
     adaln_indices = timestep_indices * 3 + tags
     positions = torch.stack(
         (
-            torch.arange(seq, device=device, dtype=torch.float32) % 192,
-            torch.arange(seq, device=device, dtype=torch.float32) // 192,
+            torch.arange(seq, device=device, dtype=torch.float32) % 224,
+            torch.arange(seq, device=device, dtype=torch.float32) // 224,
             torch.arange(seq, device=device, dtype=torch.float32) % 2,
         ),
         dim=-1,
