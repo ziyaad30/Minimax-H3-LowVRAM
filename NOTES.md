@@ -128,7 +128,7 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 
 - Removed the ETA field; H3 Studio does not have a reliable generation-time estimate yet and must not display a misleading placeholder.
 - Initialize the active generation step at 1 of N immediately when generation starts. The UI also guards against rendering step zero as a dash while the first progress callback is pending.
-- Keep the 9:16 portrait preset as a prominent full-width `9:16 VERTICAL · SHORTS / REELS` button selecting 288×512; preserve landscape and square presets.
+- Keep the 16:9 landscape, 9:16 portrait, and 1:1 square presets as three equal-width buttons in one row/grid; use the same dimensions and visual treatment for all three, with only the selected state highlighted. The 9:16 preset selects 288×512.
 
 
 ## 2026-12-12 — Block-level denoising ETA
