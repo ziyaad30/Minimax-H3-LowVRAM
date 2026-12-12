@@ -195,12 +195,13 @@ def refine_text_embeddings(
         residual = x
         normalized = _rms_norm(x, norm2)
         fc1 = _q4_linear(normalized, fc1_raw, 2*FFN, HIDDEN, f"refiner{block}.fc1", start)
-        # Diffusers SwiGLU returns first_half * SiLU(second_half).
-        up, gate = fc1.chunk(2, dim=-1)
-        mlp_hidden = (up.float() * F.silu(gate.float())).to(torch.float16)
+        # The original MiniMax-H3 GGUF stores fused FC1 as [gate, value].
+        # Preserve the checkpoint order: SiLU(gate) * value.
+        gate, value = fc1.chunk(2, dim=-1)
+        mlp_hidden = (F.silu(gate.float()) * value.float()).to(torch.float16)
         ff_out = _q4_linear(mlp_hidden, fc2_raw, HIDDEN, FFN, f"refiner{block}.fc2", start)
         x = residual + ff_out.float()
-        del residual, normalized, fc1, gate, up, mlp_hidden, ff_out
+        del residual, normalized, fc1, gate, value, mlp_hidden, ff_out
         del norm1, norm2, q_norm, k_norm, qkv_raw, out_raw, fc1_raw, fc2_raw
         gc.collect()
         if device.type == "cuda":
