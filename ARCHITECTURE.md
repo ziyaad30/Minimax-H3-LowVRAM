@@ -535,3 +535,10 @@ Resident host FP32 projections=1.436 GiB
 The 2048-token mixed-modality real-weight block-0 test completed in 2.5 seconds total. Peak CUDA allocation was 715.2 MiB, while the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This is still a single isolated transformer block with deterministic synthetic inputs, not full FL2VA inference.
 
 Next scaling target: 4096 tokens. This is a more substantial attention-memory test; watch the GTX 1650's 4 GB VRAM and system RAM. Do not change the attention implementation or silently reduce sequence length if it fails.
+
+
+### Next block-0 test — 4096-token mixed-modality sequence
+
+The temporary reference test is configured for 4096 packed tokens, with video/text/audio modality tags cycling and a 128-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache and execution sequence.
+
+Run `tools/test_block0_reference.py` in PyCharm. Monitor CUDA VRAM and system RAM closely. Stop if the run approaches the machine's memory limits; report the final phase and error if it does not complete. Do not reduce the sequence length or substitute a different attention path during the test.
