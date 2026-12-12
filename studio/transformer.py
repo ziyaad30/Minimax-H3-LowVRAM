@@ -355,6 +355,7 @@ class H3Transformer:
         if not torch.cuda.is_available():
             raise RuntimeError("H3Transformer requires CUDA")
         self.path = Path(gguf_path)
+        self._adaln_cache_start = _ADALN_PLAN_CACHE.stats()
         if not self.path.is_file():
             raise FileNotFoundError(self.path)
         self.row_tile = int(row_tile)
@@ -521,6 +522,18 @@ class H3Transformer:
         return x
 
     def close(self) -> None:
+        cache_start = getattr(self, "_adaln_cache_start", None)
+        if cache_start is not None:
+            cache_now = _ADALN_PLAN_CACHE.stats()
+            print(
+                "[transformer] AdaLN cache "
+                f"hits={cache_now['hits'] - cache_start['hits']} "
+                f"misses={cache_now['misses'] - cache_start['misses']} "
+                f"plans={cache_now['plans']} "
+                f"host={cache_now['resident_mib']:.0f}MiB",
+                flush=True,
+            )
+            self._adaln_cache_start = None
         self.adaln_table = None
         self.tensors.clear()
         self._reader = None
