@@ -155,6 +155,8 @@ Everything under `tools/` is development-only. These scripts are for audits, par
 - `tools/bench_q4_k_decode_stream.py`
 - `tools/bench_q4_k_decoder_numpy.py`
 - `tools/bench_q4_k_decoder_direct.py`
+- `tools/bench_q4_k_decoder_parallel.py`
+- `tools/bench_parallel_fp32_projection.py`
 
 The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Do not select a decoder until measured on the target machine.
 
@@ -192,3 +194,10 @@ Observed scaling:
 **Current direction:** parallel CPU decoding is the strongest measured path so far. Keep the vectorized NumPy decoder as the verified single-worker reference, and investigate parallelizing its independent output tiles/tensors without changing Q4_K unpacking semantics. Preserve exact parity checks. Benchmark worker counts on the target machine; do not hardcode 8 workers as universally optimal. The direct-output decoder is not selected.
 
 These results support an FP32-first execution experiment: decode quantized tiles on CPU, transfer FP32 tiles for dense CUDA linear operations, and measure the complete projection path including decode, transfer, and compute. They do not yet establish that repeatedly decoding all 50 blocks per denoising step is fast enough. Avoid claiming end-to-end performance from these four-matrix block-0 measurements.
+
+
+### Parallel decode feeding dense CUDA projections — next measurement
+
+Added `tools/bench_parallel_fp32_projection.py` as the next temporary experiment. It validates the vectorized NumPy decoder against `gguf-py` on a real tile from each of the four block-0 matrices, then sweeps 1/2/4/8 CPU workers while feeding decoded FP32 row tiles into actual CUDA `F.linear` operations. It tests token counts 4 and 64 and reports combined wall time plus a checksum.
+
+The benchmark bounds queued decode work to at most twice the worker count, avoiding an unbounded queue of decoded FP32 tiles. CUDA checksum accumulation is kept on-device and synchronized once per case, rather than forcing a CPU/GPU synchronization for every tile. This measurement is intended to establish whether the CPU decode speedup survives when transfer and dense CUDA compute are included. It remains a block-0 projection benchmark, not a complete transformer-block or generation benchmark.
