@@ -144,3 +144,9 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - Every denoising progress event uses the same global completed-block fraction: `completed_blocks / (steps × 50)`.
 - The model-forward-complete and sampler step-complete callbacks report the completed step as `step × 50` blocks; they must not publish a separate step-based percentage that can move the bar backwards or reset its scale.
 - Progress percentage remains monotonic throughout the complete transformer workload. The UI's progress bar and ETA share the same global block accounting.
+
+
+## 2026-12-12 — Fix embedded HTML Python syntax
+
+- The portrait preset CSS pseudo-element must escape its double quotes inside the Python double-quoted PAGE string (`content:\"↕ \"`).
+- Keep the embedded page assignment as a single `PAGE = ...` assignment. Run a Python syntax compilation check on `app.py` before pushing UI string changes.
