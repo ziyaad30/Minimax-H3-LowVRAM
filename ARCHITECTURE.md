@@ -158,6 +158,7 @@ Everything under `tools/` is development-only. These scripts are for audits, par
 - `tools/bench_q4_k_decoder_parallel.py`
 - `tools/bench_parallel_fp32_projection.py`
 - `tools/test_parallel_fp32_projection_parity.py`
+- `tools/bench_all_q4_k_parallel.py`
 
 The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Do not select a decoder until measured on the target machine.
 
@@ -248,3 +249,20 @@ Eight workers delivered approximately 2.24× speedup at 4 tokens and 2.16× at 6
 Added `tools/test_parallel_fp32_projection_parity.py`. It checks every output element from the streamed FP32 CUDA projection path against a NumPy FP32 matrix multiplication reference using the same independently decoded Q4_K tile. It covers all four block-0 projections and both 4-token and 64-token inputs, with an 8-worker decode pool. It reports maximum absolute and relative error and enforces `allclose` tolerances of 2e-4 absolute and relative.
 
 This is a stronger correctness gate than comparing a single aggregate checksum. It validates the complete streamed projection outputs, but does not yet validate the attention/transformer-block composition.
+
+
+### Complete streamed FP32 projection output parity — passed
+
+User ran `tools/test_parallel_fp32_projection_parity.py` on the four real block-0 Q4_K projections at 4 and 64 tokens using 8 CPU workers.
+
+- All 8 projection/token combinations passed.
+- 4,143,104 output values were compared.
+- Maximum absolute error: `9.536743e-05`.
+- Maximum relative error: `1.877546` (large relative error can occur near zero; the test's absolute+relative `allclose` criterion passed for every output).
+- QKV, attention output, FFN FC1, and FFN FC2 all passed.
+
+This validates the streamed FP32 CUDA linear results against NumPy FP32 matrix multiplication for the tested block-0 matrices. It does not validate the complete DiT block or the full model.
+
+### Next scale-up measurement
+
+The next benchmark expands beyond block 0: `tools/bench_all_q4_k_parallel.py` will enumerate every 2D Q4_K tensor in the GGUF, decode bounded row tiles with 1/2/4/8 workers, and report tensor count, quantized bytes, decoded values, elapsed time, and checksum. It is a decode-throughput and memory-boundedness measurement only; it does not claim transformer-block parity. This will establish the real whole-checkpoint Q4_K decode cost before designing the 50-block execution/cache schedule.
