@@ -941,3 +941,12 @@ Initial engineering default: query chunk 128. It matched the fastest measured ti
 This is a useful feasibility result: the isolated FP16 SDPA operation at the estimated 512x288 packed sequence fits comfortably in GPU memory. It is not a real model attention pass. Q/K/V were random synthetic tensors; no GGUF weights, QKV projection, QK normalization, multimodal RoPE, denoising block, text encoder, VAE, or generation loop was loaded. The 256 text rows remain illustrative and must be replaced by the actual conditioning length once the encoder path is implemented.
 
 The older preliminary five-second workload estimate above used a different 124-frame / 37-video-latent assumption and should not be used for the current target. The current controlled target is 121 frames (approximately 5.042 seconds) and the corrected packed-shape formulas documented later in this file. Keep all follow-up tests at 512x288 and 121 frames until this target is validated with real checkpoint projections and model operations.
+
+
+## Next gate: real block-0 QKV projection plus chunked attention
+
+Added `tools/test_real_qkv_attention.py` as the next controlled test at the unchanged 512x288 / 121-frame / 5.042-second target (5,268 estimated rows). Unlike the synthetic attention benchmark, it loads the real block-0 Q4_K fused QKV matrix and real BF16 Q/K RMS-normalization vectors from the user's GGUF. It decodes QKV output rows in bounded 512-row tiles, projects a synthetic FP32 hidden state, stores Q/K/V in FP16, applies the checkpoint Q/K norm weights, and runs full noncausal SDPA in query chunks of 128.
+
+Run this temporary test in PyCharm: `tools/test_real_qkv_attention.py`.
+
+The test reports QKV projection wall time, CPU decode time, attention time, CUDA peak, and finite-output checksum. It intentionally does not yet apply multimodal RoPE, validate actual FL2VA packed token ordering, run the attention output projection or FFN, or execute a denoising step. Its hidden state is synthetic, and the 256 text rows remain illustrative. A pass would establish that the real quantized QKV projection and QK normalization can feed the measured attention path at the target sequence length; it would still not prove complete block or end-to-end generation correctness.
