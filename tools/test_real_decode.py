@@ -108,19 +108,30 @@ def main() -> None:
         return True
 
     log(started, "3/4 Run production joint denoising")
-    with H3ModelForward(
-        text_embeddings, video_shape, audio_shape,
-        model_path=DIFFUSION_MODEL_PATH, progress_callback=on_model_progress,
-    ) as model:
-        del text_embeddings
+    model = None
+    try:
+        with H3ModelForward(
+            text_embeddings, video_shape, audio_shape,
+            model_path=DIFFUSION_MODEL_PATH, progress_callback=on_model_progress,
+        ) as model:
+            del text_embeddings
+            gc.collect()
+            torch.cuda.empty_cache()
+            result = JointFlowSampler(
+                video_shift=VIDEO_FLOW_SHIFT, audio_shift=AUDIO_FLOW_SHIFT,
+            ).sample(
+                video_noise, audio_noise, model, steps=steps, sampler=sampler_name,
+                progress_callback=on_sampler_progress,
+            )
+    finally:
+        # __exit__ closes transformer, output heads and projections. Drop the
+        # now-empty wrapper before constructing either decoder.
+        model = None
+        del model
         gc.collect()
-        torch.cuda.empty_cache()
-        result = JointFlowSampler(
-            video_shift=VIDEO_FLOW_SHIFT, audio_shift=AUDIO_FLOW_SHIFT,
-        ).sample(
-            video_noise, audio_noise, model, steps=steps, sampler=sampler_name,
-            progress_callback=on_sampler_progress,
-        )
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
 
     del video_noise, audio_noise
     gc.collect()
@@ -140,6 +151,8 @@ def main() -> None:
             raise AssertionError(f"Decoded video {tuple(video.shape)} != expected {expected_video}")
         if not bool(torch.isfinite(video).all()):
             raise FloatingPointError("Decoded video contains NaN/Inf")
+        video_frames = int(video.shape[0])
+        video_duration = video_frames / fps
         log(started, f"VIDEO DECODE PASS | frames={tuple(video.shape)} "
                      f"peak_cuda={video_decoder.last_cuda_memory.get('peak_allocated_mib', 'n/a')}MiB "
                      f"host={video_decoder.last_host_memory}")
@@ -147,9 +160,17 @@ def main() -> None:
         video_decoder.close()
         del video_decoder
         gc.collect()
-        torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
 
-    log(started, "Decode real sampler audio latents with production Audio VAE")
+    # The decoded RGB tensor can be hundreds of MiB. Validate it, then release
+    # it before loading the Audio VAE so the two decoder outputs never overlap.
+    del video
+    gc.collect()
+    log(started, f"VIDEO OUTPUT RELEASED | frames={video_frames} duration={video_duration:.3f}s")
+
+    log(started, "Loading Audio VAE only after Video VAE close/release")
     audio_decoder = H3AudioDecoder(AUDIO_VAE_PATH)
     try:
         # Sampler [stereo, channels, time] -> decoder [batch, channels, stereo, time].
@@ -168,7 +189,6 @@ def main() -> None:
         del audio_decoder
         gc.collect()
 
-    video_duration = video.shape[0] / fps
     audio_duration = waveform.shape[-1] / SAMPLE_RATE
     peak = torch.cuda.max_memory_allocated() / 2**20
     if abs(video_duration - audio_duration) > 1.0 / fps:
@@ -176,11 +196,11 @@ def main() -> None:
             f"Decoded duration mismatch: video={video_duration:.4f}s audio={audio_duration:.4f}s"
         )
     log(started, f"PASS | one-step denoising + both VAEs | "
-                 f"video={video.shape[0]} frames/{video_duration:.3f}s "
+                 f"video={video_frames} frames/{video_duration:.3f}s "
                  f"audio={waveform.shape[-1]} samples/{audio_duration:.3f}s")
     print(
         f"RESULT real_decode=PASS sampler={sampler_name} steps={steps} "
-        f"video_frames={video.shape[0]} audio_samples={waveform.shape[-1]} "
+        f"video_frames={video_frames} audio_samples={waveform.shape[-1]} "
         f"sample_rate={SAMPLE_RATE} video_seconds={video_duration:.4f} "
         f"audio_seconds={audio_duration:.4f} peak_cuda_mb={peak:.1f} "
         f"elapsed_s={time.perf_counter()-started:.1f}",
@@ -188,7 +208,7 @@ def main() -> None:
     )
     print("LIMIT: decoder outputs validated; media encoding/mux is not run.", flush=True)
 
-    del result, video, waveform, audio_input
+    del result, waveform, audio_input
     gc.collect()
     torch.cuda.empty_cache()
 
