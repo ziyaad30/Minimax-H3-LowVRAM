@@ -19,52 +19,63 @@ _LOCK = threading.Lock()
 
 
 def _initialize_msvc_environment() -> None:
-    """Populate this process with the x64 MSVC environment when cl.exe isn't on PATH."""
+    """Import the x64 MSVC environment into this Python process."""
     if os.name != "nt" or shutil.which("cl.exe") or shutil.which("cl"):
         return
 
-    candidates = []
-    vs_install = os.environ.get("VSINSTALLDIR")
-    if vs_install:
-        candidates.append(Path(vs_install))
-
-    vswhere = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    roots = []
+    program_files_x86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\\Program Files (x86)"))
+    vswhere = program_files_x86 / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     if vswhere.is_file():
         result = subprocess.run(
-            [str(vswhere), "-latest", "-products", "*", "-requires",
-             "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
-            capture_output=True, text=True, check=False,
+            [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
+            capture_output=True, text=True, errors="replace", check=False,
         )
-        if result.returncode == 0 and result.stdout.strip():
-            candidates.insert(0, Path(result.stdout.strip().splitlines()[-1]))
+        if result.returncode == 0:
+            roots.extend(Path(line.strip()) for line in result.stdout.splitlines() if line.strip())
 
-    for edition in ("BuildTools", "Community", "Professional", "Enterprise"):
-        candidates.append(Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022") / edition)
+    if os.environ.get("VSINSTALLDIR"):
+        roots.insert(0, Path(os.environ["VSINSTALLDIR"]))
+    roots.extend(
+        program_files_x86 / "Microsoft Visual Studio" / "2022" / edition
+        for edition in ("BuildTools", "Community", "Professional", "Enterprise")
+    )
 
-    for install in candidates:
-        vcvars = install / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+    attempted = []
+    for root in dict.fromkeys(roots):
+        vcvars = root / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
         if not vcvars.is_file():
             continue
-        command = f'call "{vcvars}" >nul && set'
+        attempted.append(str(vcvars))
+        # /s requires the command string's outer quotes; without them cmd.exe
+        # can split the batch-file path and silently leave PATH unchanged.
+        command = f'"call "{vcvars}" -no_logo >nul && set"'
         result = subprocess.run(
-            ["cmd.exe", "/d", "/c", command],
+            ["cmd.exe", "/d", "/s", "/c", command],
             capture_output=True, text=True, errors="replace", check=False,
         )
         if result.returncode != 0:
             continue
+
+        imported = {}
         for line in result.stdout.splitlines():
-            if "=" in line:
+            if "=" in line and not line.startswith("="):
                 key, value = line.split("=", 1)
-                if key:
-                    os.environ[key] = value
+                imported[key] = value
+        path_value = next((v for k, v in imported.items() if k.upper() == "PATH"), "")
+        compiler = shutil.which("cl.exe", path=path_value) or shutil.which("cl", path=path_value)
+        if not compiler:
+            continue
+
+        os.environ.update(imported)
         if shutil.which("cl.exe") or shutil.which("cl"):
             return
 
+    tried = "; ".join(attempted) if attempted else "no vcvars64.bat found"
     raise RuntimeError(
-        "MSVC cl.exe was not found. Visual Studio Build Tools are installed, "
-        "but their x64 environment could not be initialized automatically."
+        "Could not initialize MSVC automatically from PyCharm. "
+        f"Checked: {tried}. The compiler environment was not imported."
     )
-
 
 def _load():
     global _EXTENSION
