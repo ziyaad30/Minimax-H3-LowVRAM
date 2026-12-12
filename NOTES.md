@@ -106,3 +106,11 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - The player uses the browser's native video controls; generated stereo audio is muxed into the MP4. No separate audio player is provided.
 - FFmpeg must be installed and available on PATH. No intermediate latent/debug `.pt` files are written.
 - The production app has been committed but still requires local end-to-end validation on the target GTX 1650 / 16 GB RAM machine. Do not claim full generation is verified until the user runs it.
+
+
+## 2026-12-12 — Duration display follows H3 temporal ladder
+
+- H3 video frame counts follow the codec's `17k + 5` ladder at 24 FPS: `k = max(0, round((seconds * fps - 5) / 17))`, `frames = 17k + 5`.
+- The backend continues to use the authoritative `snap_frames()` and `TemporalPlan` from `studio/h3_native/vae.py`; the browser uses the equivalent small calculation only for immediate UI feedback.
+- Duration readout now displays codec-valid frame count and actual duration, not the raw requested `seconds * 24` frame count. The generation result separately reports requested frames, planned frames/duration, and decoded frames/duration.
+- Audio latent length is based on the planned codec duration so muxed audio follows the actual generated video timeline.
