@@ -34,6 +34,13 @@ These notes are persistent project constraints. Read them before changing, refac
 - File-existence checks do not count as model loading; do not read checkpoint weights or instantiate decoder objects before the decode stage.
 - Memory investigations must report process RSS/system available memory and CUDA allocated/reserved memory immediately after Qwen/Llama closes, after conditioning refinement, after transformer construction, and after transformer close. Do not infer successful offload from a close call alone.
 
+## H3 Studio mock UI decisions
+
+- The sidebar must be wide enough for a readable H3 Studio wordmark; on narrow screens it may collapse to a compact H3 mark.
+- Keep the sidebar free of decorative navigation icons or controls that do not perform a real function. The local-engine status indicator is informational.
+- The video player owns its playback and fullscreen controls. Do not add duplicate fit/fullscreen buttons around the preview.
+- Generated audio is joined/muxed with the video output. Do not add a separate audio player or standalone audio playback panel; label the video output as including audio.
+
 ## Generation requirements
 
 - The FL2VA pipeline must support both Euler and RES Multistep schedulers.
