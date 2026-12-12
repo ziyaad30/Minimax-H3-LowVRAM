@@ -23,7 +23,7 @@ from management.settings import (
     DIFFUSION_MODEL_PATH, TEXT_ENCODER_PATH, CLIP_PROJECTION_PATH,
     DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_FPS, DEFAULT_FRAMES,
     VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT, TRANSFORMER_ROW_TILE,
-    ATTENTION_QUERY_TILE, OUTPUT_HEAD_ROW_TILE,
+    ATTENTION_QUERY_TILE, OUTPUT_HEAD_ROW_TILE, AUDIO_LATENT_RATE,\n    validate_model_paths,
 )
 from studio.text_encoder import encode_prompt, close_cached_encoder
 from studio.text_conditioning import refine_text_embeddings
@@ -44,7 +44,7 @@ PROMPT = "A cinematic wide shot of a coastal city at sunrise, waves moving along
 FRAMES, FPS, HEIGHT, WIDTH = DEFAULT_FRAMES, DEFAULT_FPS, DEFAULT_HEIGHT, DEFAULT_WIDTH
 HIDDEN = 5376
 VIDEO_T = ((FRAMES - 5) // 17) * 5 + 2
-AUDIO_T = round(FRAMES / FPS * 40)
+AUDIO_T = round(FRAMES / FPS * AUDIO_LATENT_RATE)
 LATENT_SHAPE = (VIDEO_T, HEIGHT // 16, WIDTH // 16)
 SEED = 20261212
 SIGMA_VIDEO = 0.5
