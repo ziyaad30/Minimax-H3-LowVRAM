@@ -20,11 +20,6 @@ from typing import Callable
 
 from .adaln_cache import AdaLNPlanCache, PLAN_BYTES
 
-try:
-    from .kernels.rmsnorm_adaln import rmsnorm_adaln as _fused_rmsnorm_adaln
-except ImportError:
-    _fused_rmsnorm_adaln = None
-
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -182,11 +177,13 @@ def _rms_norm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
 def _rms_norm_with_adaln(
     x: torch.Tensor, weight: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor
 ) -> torch.Tensor:
-    if _fused_rmsnorm_adaln is None:
+    try:
+        from .kernels.rmsnorm_adaln import rmsnorm_adaln
+    except ImportError as exc:
         raise RuntimeError(
             "H3_FUSED_RMSNORM_ADALN is enabled, but Triton is unavailable."
-        )
-    return _fused_rmsnorm_adaln(x.contiguous(), weight.contiguous(), scale, shift)
+        ) from exc
+    return rmsnorm_adaln(x.contiguous(), weight.contiguous(), scale, shift)
 
 
 def _make_rope(position_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
