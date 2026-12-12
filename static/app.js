@@ -53,7 +53,7 @@ if(h.available){const used=h.system_used_mib||0,total=h.system_total_mib||1,avai
 }
 $('engine-state').textContent=data.state==='running'?'RUNNING':data.state==='error'?'ERROR':data.state==='complete'?'COMPLETE':'READY';
 $('generate').disabled=submitting||data.state==='running';
-if(data.result){const result=data.result,player=$('video-output');$('dimensions').textContent=result.width+' × '+result.height+' PX';$('duration-readout').textContent=result.decoded_frames+' DECODED FRAMES · '+result.decoded_seconds.toFixed(2)+' SEC ACTUAL';player.src=result.url+'?v='+Date.now();player.style.display='block';$('empty-preview').style.display='none'}
+if(data.result){const result=data.result,player=$('video-output');$('dimensions').textContent=result.width+' × '+result.height+' PX';$('duration-readout').textContent=result.decoded_frames+' DECODED FRAMES · '+result.decoded_seconds.toFixed(2)+' SEC ACTUAL';const resultUrl=result.url;if(player.dataset.resultUrl!==resultUrl){player.dataset.resultUrl=resultUrl;player.src=resultUrl;player.load()}player.style.display='block';$('empty-preview').style.display='none'}
 if(data.state!=='running'&&poller){clearInterval(poller);poller=null}
 if(data.state!=='running'&&!submitting){$('generate').textContent='✳  GENERATE VIDEO'}
 }catch(e){$('status').textContent='Connection to local engine lost'}}
