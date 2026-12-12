@@ -34,15 +34,15 @@ CLIP_PROJECTION_PATH = Path(os.getenv(
     str(MODELS_DIR / "clip_projections" / "mmh3-4b-ClipProj-v3.1.safetensors"),
 )).expanduser()
 
-# Set these to the exact proven reference-repo checkpoints. Environment
-# overrides are supported so the filenames are not embedded in engine code.
+# Proven checkpoint filenames from the working reference repository.
+# Environment overrides remain available for alternate model locations.
 VIDEO_VAE_PATH = Path(os.getenv(
     "H3_VIDEO_VAE",
-    str(MODELS_DIR / "vae" / "minimax_h3_video_vae.safetensors"),
+    str(MODELS_DIR / "vae" / "minimax_h3_lightvae_lite_vae_int8_convrot.safetensors"),
 )).expanduser()
 AUDIO_VAE_PATH = Path(os.getenv(
     "H3_AUDIO_VAE",
-    str(MODELS_DIR / "vae" / "minimax_h3_audio_vae.safetensors"),
+    str(MODELS_DIR / "vae" / "minimax_h3_audio_vae_fp32.safetensors"),
 )).expanduser()
 
 OUTPUT_DIR = Path(os.getenv(
@@ -52,7 +52,7 @@ OUTPUT_DIR = Path(os.getenv(
 
 # ---------------------------------------------------------------------------
 # Generation defaults (defaults only; callers can override per generation)
-# --------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 DEFAULT_WIDTH = 512
 DEFAULT_HEIGHT = 288
