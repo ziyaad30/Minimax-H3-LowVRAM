@@ -79,6 +79,9 @@ AUDIO_SAMPLE_RATE = 32_000
 AUDIO_LATENT_RATE = 40
 
 # Streaming/memory defaults. These are tunable, not architecture limits.
+# Opt-in cuBLASLt acceleration for QKV, attention output and MLP FC1.
+# Keep disabled until full-generation validation passes.
+TRANSFORMER_CUBLASLT_PROJECTIONS = os.getenv("H3_CUBLASLT_PROJECTIONS", "0").strip().lower() in ("1", "true", "yes", "on")
 TRANSFORMER_ROW_TILE = 512
 ATTENTION_QUERY_TILE = 128
 TRANSFORMER_CLEANUP_INTERVAL = 4
