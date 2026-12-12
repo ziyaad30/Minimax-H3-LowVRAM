@@ -59,3 +59,15 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 
 - The default output is 512x288 at 24 FPS for 124 frames. The video VAE temporal plan cannot emit exactly 121 frames; 124 is the next supported frame count above that request.
 - VAE smoke-test latent time is derived from `TemporalPlan.of_frames(DEFAULT_FRAMES)` rather than duplicating the codec's temporal arithmetic. Audio latent length continues to derive from the configured frame count and FPS.
+
+
+## 2026-12-12 — Duration and frame-count targets
+
+- Do not treat the current 124-frame smoke-test default as a maximum duration or as the final duration target.
+- Diffusers examples demonstrate up to 15 seconds, but MiniMax's own demonstrations show H3 generating up to 20 seconds. Keep 20 seconds as the project capability target; do not impose a 15-second cap based only on Diffusers examples.
+- At the current default 24 FPS, the nominal frame budgets are:
+  - 15 seconds: 360 frames.
+  - 20 seconds: 480 frames.
+- These are requested timeline frame counts, not permission to bypass the H3 VAE's temporal geometry. Use `TemporalPlan.of_frames()` / the codec's supported temporal ladder to determine latent T and the exact decoded frame count. Keep audio latent duration aligned to the same requested duration and FPS.
+- When documenting or testing a duration, report requested seconds/FPS/frame count, planned latent T, actual decoded video frames, and audio sample count. Do not silently round a 15- or 20-second request down to the current 124-frame default.
+- Before claiming 15- or 20-second generation works, validate the complete joint FL2VA path and both VAEs at the corresponding geometry on the target low-VRAM hardware.
