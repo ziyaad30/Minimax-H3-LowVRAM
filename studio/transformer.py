@@ -186,12 +186,15 @@ def _chunked_attention(
     q, k, v = (value.permute(1, 0, 2).unsqueeze(0) for value in (q, k, v))
     attended = torch.empty_like(q)
     sequence = q.shape[2]
-    for q0 in range(0, sequence, query_tile):
+    for chunk_index, q0 in enumerate(range(0, sequence, query_tile), 1):
         q1 = min(q0 + query_tile, sequence)
         attended[:, :, q0:q1] = F.scaled_dot_product_attention(
             q[:, :, q0:q1], k, v, dropout_p=0.0, is_causal=False,
             scale=HEAD_DIM ** -0.5,
         )
+        if chunk_index % 8 == 0:
+            torch.cuda.synchronize()
+    torch.cuda.synchronize()
     return attended.squeeze(0).transpose(0, 1).reshape(sequence, INNER)
 
 
