@@ -119,6 +119,8 @@ def bounded_parallel_decode(raw, out_features, blocks_per_row, workers):
 
 
 def main():
+    run_start = time.perf_counter()
+    print("[1/3] Opening GGUF and indexing Q4_K tensors...", flush=True)
     reader = GGUFReader(MODEL_PATH)
     q4k_count = 0
     total_values = 0
@@ -135,6 +137,8 @@ def main():
         total_values += in_features * out_features
         total_quantized_bytes += raw.nbytes
         del raw
+        if q4k_count % 25 == 0:
+            print(f"  indexed {q4k_count} Q4_K tensors...", flush=True)
 
     if not tensor_records:
         raise RuntimeError("No 2D Q4_K tensors found")
@@ -146,6 +150,8 @@ def main():
     )
 
     # Validate one tile at a time, trimming after each tensor.
+    print("[2/3] Checking decoder parity (one tile per tensor)...", flush=True)
+    phase_start = time.perf_counter()
     for index, (tensor, in_features, out_features, blocks_per_row) in enumerate(tensor_records, 1):
         raw = tensor.data.reshape(-1, 144)
         first = raw[:min(raw.shape[0], ROW_CHUNK * blocks_per_row)]
@@ -157,11 +163,16 @@ def main():
         del raw, first, expected, actual
         if index % TRIM_EVERY_TENSORS == 0:
             trim_host_memory()
+        if index % 20 == 0 or index == q4k_count:
+            elapsed = time.perf_counter() - phase_start
+            print(f"  parity {index}/{q4k_count} tensors | {elapsed:.1f}s", flush=True)
     trim_host_memory()
-    print(f"Parity: PASS | tensors={q4k_count} | max_abs_error=0")
+    print(f"Parity: PASS | tensors={q4k_count} | max_abs_error=0", flush=True)
 
+    print("[3/3] Benchmarking bounded parallel decode...", flush=True)
     for workers in WORKERS:
         start = time.perf_counter()
+        print(f"  workers={workers}: starting", flush=True)
         checksum = 0.0
         decoded_values = 0
         for index, (tensor, _in_features, out_features, blocks_per_row) in enumerate(tensor_records, 1):
@@ -174,13 +185,17 @@ def main():
             del raw
             if index % TRIM_EVERY_TENSORS == 0:
                 trim_host_memory()
+            if index % 20 == 0 or index == q4k_count:
+                elapsed_now = time.perf_counter() - start
+                print(f"    workers={workers}: {index}/{q4k_count} tensors | {elapsed_now:.1f}s", flush=True)
         trim_host_memory()
         elapsed = (time.perf_counter() - start) * 1000.0
         if decoded_values != total_values or not math.isfinite(checksum):
             raise AssertionError(f"workers={workers}: invalid decoded count/checksum")
         print(
             f"workers={workers}: total={elapsed:.0f}ms"
-            f" | decoded_values={decoded_values} | checksum={checksum:.5f}"
+            f" | decoded_values={decoded_values} | checksum={checksum:.5f}",
+            flush=True,
         )
         trim_host_memory()
 
@@ -188,6 +203,7 @@ def main():
         f"H3 memory-bounded Q4_K decode: PASS"
         f" | tensors={q4k_count} | decoded_values={total_values}"
     )
+    print(f"Total elapsed: {(time.perf_counter() - run_start) / 60:.1f} minutes", flush=True)
 
 
 if __name__ == "__main__":
