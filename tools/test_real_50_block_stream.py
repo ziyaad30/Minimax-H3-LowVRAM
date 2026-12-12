@@ -106,6 +106,13 @@ def main() -> None:
     torch.cuda.reset_peak_memory_stats()
 
     def on_block(event: dict) -> None:
+        if event.get("stage") == "memory_trim":
+            log(
+                start,
+                f"MEMORY TRIM after block {event['block']}/50 | "
+                f"{event['report']} CUDA={event['cuda_mib']:.0f}MiB",
+            )
+            return
         log(
             start,
             f"BLOCK {event['block']:02d}/50 PASS | "
