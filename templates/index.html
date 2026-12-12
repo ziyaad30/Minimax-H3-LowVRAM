@@ -30,7 +30,7 @@
    <div><label class="label">WIDTH</label><input class="field" id="width" type="number" value="512" step="32"></div>
    <div><label class="label">HEIGHT</label><input class="field" id="height" type="number" value="288" step="32"></div>
   </div>
-  <div class="presets"><button class="preset active" data-w="512" data-h="288">16:9 LANDSCAPE</button><button class="preset" data-w="288" data-h="512">9:16 PORTRAIT</button><button class="preset" data-w="512" data-h="512">1:1 SQUARE</button></div>
+  <div class="presets" role="group" aria-label="Aspect ratio"><button type="button" class="preset active" data-w="512" data-h="288" aria-pressed="true">LANDSCAPE<br>16:9</button><button type="button" class="preset" data-w="512" data-h="640" aria-pressed="false">PORTRAIT<br>4:5</button><button type="button" class="preset" data-w="512" data-h="512" aria-pressed="false">SQUARE<br>1:1</button><button type="button" class="preset" data-w="288" data-h="512" aria-pressed="false">VERTICAL<br>9:16</button></div>
   <div class="two" style="margin-top:13px">
    <div class="setting"><label class="label" for="duration">DURATION · SECONDS</label><input class="field" id="duration" type="number" value="5" min="1" max="20" step="1"></div>
    <div class="setting"><label class="label">FRAME RATE</label><select class="select"><option>24 FPS</option></select></div>
