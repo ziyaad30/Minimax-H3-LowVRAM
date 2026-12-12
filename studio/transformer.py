@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gc
 import math
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -273,12 +274,10 @@ class H3Transformer:
         timestep_video = 1.0 - float(sigma_video)
         timestep_audio = 1.0 - float(sigma_audio)
         token_tags = packed["token_tags"]
-        start_event = torch.cuda.Event(enable_timing=True)
-        end_event = torch.cuda.Event(enable_timing=True)
-        total_start = __import__("time").perf_counter()
+        total_start = time.perf_counter()
 
         for block_index in range(NUM_BLOCKS):
-            block_start = __import__("time").perf_counter()
+            block_start = time.perf_counter()
             prefix = f"blocks.{block_index}."
             raw = {
                 suffix: self.tensors[prefix + suffix]
