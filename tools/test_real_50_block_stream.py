@@ -61,31 +61,89 @@ def log(start: float, message: str) -> None:
     print(f"[{time.perf_counter()-start:6.1f}s] {message}", flush=True)
 
 
+class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+        ("PrivateUsage", ctypes.c_size_t),
+    ]
+
+
+def process_memory_mb() -> tuple[float, float]:
+    """Return current working-set and private-commit usage in MiB."""
+    if os.name != "nt":
+        return 0.0, 0.0
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    process = kernel32.GetCurrentProcess()
+    counters = PROCESS_MEMORY_COUNTERS_EX()
+    counters.cb = ctypes.sizeof(counters)
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS_EX), wintypes.DWORD
+    ]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    if not psapi.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return counters.WorkingSetSize / 2**20, counters.PrivateUsage / 2**20
+
+
 def trim_host_memory() -> str:
-    """Ask Windows to trim this process working set; never writes model/debug files."""
+    """Release free CRT heap pages, compact the process heap, then trim cold pages."""
     gc.collect()
     if os.name == "nt":
         try:
+            before_ws, before_private = process_memory_mb()
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             psapi = ctypes.WinDLL("psapi", use_last_error=True)
-            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            process = kernel32.GetCurrentProcess()
+
+            # Return free C-runtime heap pages to Windows where possible.
+            heap_results = []
+            for runtime_name in ("ucrtbase", "msvcrt"):
+                try:
+                    runtime = ctypes.CDLL(runtime_name)
+                    heapmin = runtime._heapmin
+                    heapmin.restype = ctypes.c_int
+                    heap_results.append(f"{runtime_name}={heapmin()}")
+                except (AttributeError, OSError):
+                    heap_results.append(f"{runtime_name}=n/a")
+
+            kernel32.GetProcessHeap.restype = wintypes.HANDLE
+            kernel32.HeapCompact.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel32.HeapCompact.restype = ctypes.c_size_t
+            compacted = kernel32.HeapCompact(kernel32.GetProcessHeap(), 0)
+
             psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
             psapi.EmptyWorkingSet.restype = wintypes.BOOL
-            process = kernel32.GetCurrentProcess()
-            ok = psapi.EmptyWorkingSet(process)
-            return "working-set-trimmed" if ok else f"trim-unavailable:{ctypes.get_last_error()}"
+            ws_ok = bool(psapi.EmptyWorkingSet(process))
+            gc.collect()
+            after_ws, after_private = process_memory_mb()
+            return (
+                f"WS={before_ws:.0f}->{after_ws:.0f}MiB "
+                f"private={before_private:.0f}->{after_private:.0f}MiB "
+                f"heapcompact={compacted} working_set_api={ws_ok} "
+                f"crt[{','.join(heap_results)}]"
+            )
         except Exception as exc:
-            return f"trim-unavailable:{type(exc).__name__}"
+            return f"trim-error:{type(exc).__name__}:{exc}"
     try:
         import ctypes.util
         libc_name = ctypes.util.find_library("c")
         if libc_name:
             libc = ctypes.CDLL(libc_name)
             if hasattr(libc, "malloc_trim"):
-                libc.malloc_trim(0)
-                return "malloc-trimmed"
-    except Exception:
-        pass
+                released = libc.malloc_trim(0)
+                return f"malloc_trim={released}"
+    except Exception as exc:
+        return f"trim-error:{type(exc).__name__}"
     return "trim-unavailable"
 
 
