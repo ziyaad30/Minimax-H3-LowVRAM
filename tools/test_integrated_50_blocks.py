@@ -103,13 +103,19 @@ def trim_host_working_set() -> bool:
     return bool(set_ok and empty_ok)
 
 
-def diagnose_stage(run_start: float, block_id: int, stage: str, tensor: torch.Tensor) -> None:
-    """Check finiteness without flooding output with large-but-finite synthetic values."""
+def diagnose_stage(
+    run_start: float,
+    block_id: int,
+    stage: str,
+    tensor: torch.Tensor,
+) -> None:
+    """Check finiteness without flooding output with large-but-finite values."""
     torch.cuda.synchronize()
-    if not bool(torch.isfinite(tensor).all().item()):
+    if not torch.isfinite(tensor).all().item():
         log(run_start, f"NONFINITE B{block_id + 1:02d} stage={stage}")
-        raise FloatingPointError(f"Block {block_id} {stage}: non-finite tensor)
-
+        raise FloatingPointError(
+            f"Block {block_id} {stage}: non-finite tensor"
+        )
 
 def rms_value(tensor: torch.Tensor) -> float:
     return float(tensor.float().square().mean().sqrt().item())
