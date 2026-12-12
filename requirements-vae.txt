@@ -1,0 +1,6 @@
+numpy>=1.26
+safetensors>=0.4
+psutil>=5.9
+comfy-kitchen>=0.2.42
+
+# Install PyTorch separately to match the locally installed NVIDIA driver/CUDA runtime.
