@@ -15,7 +15,7 @@ from management.settings import OUTPUT_DIR
 from studio.generation import generate_video
 
 HOST = os.getenv("H3_HOST", "127.0.0.1")
-PORT = int(os.getenv("H3_PORT", "7861"))
+PORT = int(os.getenv("H3_PORT", "7862"))
 
 
 class GenerationManager:
