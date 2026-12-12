@@ -42,6 +42,10 @@
    <div class="setting"><label class="label">SAMPLER</label><select class="select" id="sampler"><option value="res_multistep">RES MULTISTEP</option><option value="euler">EULER</option></select></div>
    <div class="setting"><label class="label">SEED</label><input class="field" type="number" value="-1" id="seed"></div>
   </div>
+  <div class="rule"></div>
+  <div class="switch-row"><span>Enable FL2V Turbo LoRA · 4-step adapter</span><input class="switch" type="checkbox" id="turbo-lora"></div>
+  <div class="setting" style="margin-top:10px"><label class="label" for="turbo-strength">TURBO LORA STRENGTH</label><input class="field" id="turbo-strength" type="number" value="1.0" min="0" max="2" step="0.05" disabled></div>
+  <div class="note">Streams one adapter block at a time. The current standalone transformer applies the 50 DiT blocks; token-refiner execution is not implemented.</div>
   <div class="switch-row"><span>Joint stereo audio generation</span><input class="switch" type="checkbox" checked></div>
   <div class="generate-row"><button class="generate" id="generate">✳ &nbsp; GENERATE VIDEO</button><button class="cancel" id="cancel">CANCEL</button></div>
   <div class="privacy">LOCAL INFERENCE &nbsp;·&nbsp; PROMPTS STAY ON YOUR MACHINE</div>
