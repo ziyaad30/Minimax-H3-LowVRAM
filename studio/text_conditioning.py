@@ -57,7 +57,7 @@ def _bf16_matrix(tensor, rows: int, cols: int, name: str, device: torch.device) 
         raise TypeError(f"{name}: expected BF16 storage, got {raw.dtype}")
     if bits.size != rows * cols:
         raise ValueError(f"{name}: expected {rows*cols} elements, got {bits.size}")
-    return torch.from_numpy(bits).view(torch.bfloat16).reshape(rows, cols).to(device=device, dtype=torch.bfloat16)
+    return torch.from_numpy(bits).view(torch.bfloat16).reshape(rows, cols).to(device=device, dtype=torch.float32)
 
 
 def _rms_norm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
@@ -167,7 +167,7 @@ def refine_text_embeddings(
     cond_weight = _bf16_matrix(tensors["condition_proj.weight"], HIDDEN, TEXT_WIDTH,
                                "condition_proj.weight", device)
     cond_bias = _bf16_vector(tensors["condition_proj.bias"], HIDDEN, "condition_proj.bias", device)
-    x = F.linear(x.to(torch.bfloat16), cond_weight, cond_bias.to(torch.bfloat16)).float()
+    x = F.linear(x.float(), cond_weight, cond_bias)
     del cond_weight, cond_bias
     _log(start, f"condition_proj complete | shape={tuple(x.shape)}")
 
