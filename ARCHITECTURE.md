@@ -1248,3 +1248,15 @@ Added `tools/test_real_embeddings_block0.py` as the next integration test. It ex
 5. Real block-0 Q4_K projections, BF16 norms, rank-8 AdaLN and packed 3-axis RoPE.
 
 The video and audio latent *values* remain seeded synthetic tensors; only their target shapes/row counts are real at this stage. This test is therefore the first integrated real-text/real-checkpoint-block execution, not a VAE or generation test. It does not validate all 50 blocks, final heads or decoding. It reports actual text token count, total sequence length, CUDA peak and elapsed time.
+
+
+## Reference authority and AdaLN correction (2026-12-12)
+
+- Primary transformer semantics are checked against the MiniMax/Hugging Face-authored MiniMax-H3 implementation in Hugging Face Diffusers: `src/diffusers/models/transformers/transformer_minimax_h3.py`. The official MiniMax-H3 repository's FL2VA model index identifies the FL2VA transformer class as `MiniMaxH3DiTModel`. VeOmni is not the authority for implementation decisions; it may be consulted only as a secondary cross-check.
+- For the pruned `adaln_t_table` checkpoint form, cross-check the curve path against the H3-specific pruned implementation in Comfy-Org/ComfyUI and InvokeAI. The curve table replaces the full timestep MLP and is interpolated directly; the pruned AdaLN projection is SiLU-free.
+- **Correct AdaLN output layout:** the projection output is grouped as six parameter groups, each containing three modality rows: `[shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp] × [video, text, audio]`. Reshape the projected vector to `[6, 3, hidden]`, not `[3, 6, hidden]`. The previous `tools/test_real_embeddings_block0.py` used the wrong reshape and selected incorrect modulation values; its NaN result is invalid as a model-behaviour test. Fixed in commit `0e5dd3d1a6908e6cbdcd7f65c87b820bf76f7406`.
+- The isolated test now derives audio timestep from the official separate video/audio flow-shift mapping (video shift 12, audio shift 3) at a common video sigma, rather than using unrelated arbitrary timesteps. This remains a single-block engineering test, not proof of full inference.
+
+## Performance objective — Krea 2 Turbo class
+
+The engineering objective is to make standalone MiniMax-H3 FL2VA perform as close as practical to the user's Krea 2 Turbo low-VRAM implementation on the same GTX 1650 4GB / 16GB RAM machine. Performance is a first-class acceptance criterion, not a later polish task. Every major implementation choice must be measured on this hardware for wall time, peak VRAM, system RAM, disk traffic and output parity. Prefer bounded-memory streaming, fused/compiled kernels only when measured faster, and aggressive model-stage unloading. Do not accept an implementation merely because a synthetic component test passes. Keep the initial 512x288, 121-frame (~5-second) target unchanged until a correct end-to-end path exists.
