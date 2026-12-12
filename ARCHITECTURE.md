@@ -756,3 +756,18 @@ User-run result: PASS for blocks 0–3 using tile-on-demand FP32 decoding.
 This is the best measured host-memory and runtime profile so far. The improvement comes from retaining mapped Q4_K payloads and decoding only one FP32 row tile immediately before its CUDA projection. The full FP32 matrices are no longer resident in host RAM.
 
 Next validation: extend the same tile-on-demand path to eight sequential blocks (0–7), keeping sequence length at 4096 and decode workers at one. This checks additional cache/mapping cycles without increasing activation memory. Monitor RAM; stop if it approaches 14 GiB. This remains synthetic-input block execution, not full-model parity or generation.
+
+## Eight-block tile-on-demand streaming result (4096 tokens)
+
+User-run result: PASS for blocks 0–7, sequentially, using one live CUDA hidden state.
+
+- All eight blocks produced finite outputs of shape [4096, 5376].
+- Runtime: 25.1 seconds total, approximately 3.1 seconds per block.
+- CUDA peak: 1498.1 MB throughout.
+- System RAM rose gradually from 11.5 GiB at startup to 13.5 GiB after block 7; it did not return to its initial level between blocks.
+- Per-block checksums were finite; final checksum: -24253905.994059.
+- This confirms eight sequential synthetic block executions, but not full FL2VA correctness or generation.
+
+Memory is trending upward by roughly 0.2 GiB per block in this run. Since the eight-block endpoint is already 13.5 GiB on a 15.9 GiB system, do not extend to 16 or 50 blocks at this sequence length. The mapped GGUF pages and/or process working set are accumulating despite releasing each block's Python references. Next investigate mapping/page-cache residency and measure process working set separately from system RAM before increasing the stream length.
+
+The temporary test's console output is now intentionally compact: one PASS line per block plus a final summary. It retains visible per-block progress, checksums, elapsed time, CUDA peak, and system RAM.
