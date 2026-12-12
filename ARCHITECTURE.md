@@ -682,3 +682,19 @@ Design:
 - Logs elapsed time, per-block decode time, CUDA peak, and Windows system RAM after each phase.
 
 Success means both blocks execute sequentially with finite correctly shaped outputs and without retaining both blocks' FP32 projection caches at once. This remains a synthetic-input engineering test, not a full-model correctness or generation test. The initial sequence is intentionally 4096 to reduce memory pressure. Monitor Windows RAM and total GPU use; stop if system RAM approaches 14 GiB or total GPU use approaches 3.5 GiB.
+
+## Two-block sequential streaming result (4096 tokens)
+
+User-run result: PASS for blocks 0 and 1 in sequence, using one live CUDA hidden state of shape [4096, 5376].
+
+- Block 0 Q4_K FP32 decode: 1033 ms; block 1: 1100 ms.
+- Each block's four FP32 projection matrices occupy 1.436 GiB.
+- Block 0 CUDA peak: 1498.1 MB; block 1 did not exceed that peak.
+- System RAM started at 11.7 GiB, reached 13.8 GiB during block 1 decode/execution, then fell to 12.4 GiB after release.
+- Windows working-set trim reduced system RAM from 13.6 to 12.1 GiB after block 0 and from 13.8 to 12.4 GiB after block 1.
+- Both blocks produced finite outputs with the expected shape; final checksum -5922842.166066.
+- Total elapsed time: 8.2 seconds.
+
+This confirms the tested two-block cache lifecycle: block 0's FP32 projection cache was released before block 1's cache was decoded, while the CUDA hidden state remained live. It does not establish full 50-block model correctness or generation.
+
+Next gate: repeat the same sequential lifecycle across four blocks (0–3) at 4096 tokens. This checks that host memory does not accumulate across more cache-release cycles. The run should be stopped if system RAM approaches 14 GiB.
