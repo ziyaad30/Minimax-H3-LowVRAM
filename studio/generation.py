@@ -160,6 +160,7 @@ def generate_video(request: dict, cancel: threading.Event,
 
     report("validate", "Preparing model and video geometry", 1,
            requested_frames=requested_frames, planned_frames=actual_target_frames,
+           actual_seconds=round(actual_target_frames / cfg["fps"], 3),
            latent_t=plan.latent_t, seed=seed)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.manual_seed(seed)
@@ -323,6 +324,8 @@ def generate_video(request: dict, cancel: threading.Event,
             "url": f"/outputs/{final_path.name}", "seed": seed,
             "requested_seconds": cfg["duration"],
             "requested_frames": requested_frames,
+            "planned_frames": actual_target_frames,
+            "planned_seconds": round(actual_target_frames / cfg["fps"], 3),
             "decoded_frames": decoded_count,
             "decoded_seconds": decoded_count / cfg["fps"],
             "audio_samples": audio_samples, "audio_seconds": audio_samples / SAMPLE_RATE,
