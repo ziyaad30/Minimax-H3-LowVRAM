@@ -61,3 +61,13 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}
 .number-stepper input.field{flex:1;min-width:0;width:100%;height:34px;border:0;border-radius:0;box-shadow:none;text-align:center;padding:0 3px;background:transparent}
 .number-stepper input.field:focus{border:0;box-shadow:none}
 .number-stepper input.field:disabled{opacity:.45}
+
+/* Slightly larger interface typography for comfortable reading. */
+body{font-size:14px}
+.crumb,.chip,.eyebrow,.hero-note,.label,.tag,.prompt-meta,.preset,
+.privacy,.live,.activity-foot,.preview-foot,.metric small,.meter-head,
+.pipe-text small,.pipe-state,.note,footer{font-size:9px}
+.activity-status,.switch-row{font-size:11px}
+textarea{font-size:13px}
+.field,.select,.stepper input{font-size:12px}
+.generate,.cancel{font-size:10px}
