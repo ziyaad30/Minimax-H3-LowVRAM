@@ -19,6 +19,12 @@ if str(ROOT) not in sys.path:
 import numpy as np
 import torch
 
+from management.settings import (
+    DIFFUSION_MODEL_PATH, TEXT_ENCODER_PATH, CLIP_PROJECTION_PATH,
+    DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_FPS, DEFAULT_FRAMES,
+    VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT, TRANSFORMER_ROW_TILE,
+    ATTENTION_QUERY_TILE, OUTPUT_HEAD_ROW_TILE,
+)
 from studio.text_encoder import encode_prompt, close_cached_encoder
 from studio.text_conditioning import refine_text_embeddings
 from studio.packing import (
@@ -43,7 +49,7 @@ AUDIO_T = round(FRAMES / FPS * 40)
 LATENT_SHAPE = (VIDEO_T, HEIGHT // 16, WIDTH // 16)
 SEED = 20261212
 SIGMA_VIDEO = 0.5
-SIGMA_AUDIO = time_shift_sigma(SIGMA_VIDEO, 12.0, 3.0)
+SIGMA_AUDIO = time_shift_sigma(SIGMA_VIDEO, VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT)
 
 
 def log(start: float, message: str) -> None:
@@ -108,7 +114,7 @@ def main() -> None:
             f"CUDA={event['cuda_mib']:.0f}MiB peak={event['peak_cuda_mib']:.0f}MiB",
         )
 
-    with H3Transformer(MODEL_PATH, row_tile=512, query_tile=128) as transformer:
+    with H3Transformer(MODEL_PATH, row_tile=TRANSFORMER_ROW_TILE, query_tile=ATTENTION_QUERY_TILE) as transformer:
         hidden_out = transformer.forward(
             hidden, packed,
             sigma_video=SIGMA_VIDEO,
@@ -132,7 +138,7 @@ def main() -> None:
         + [lookup[timestep_video]] * packed["video_rows"],
         dtype=torch.long,
     )
-    heads = H3OutputHeads(str(MODEL_PATH), row_tile=8)
+    heads = H3OutputHeads(str(MODEL_PATH), row_tile=OUTPUT_HEAD_ROW_TILE)
     try:
         final_table = heads.final_modulation(unique_times)
         final_modulation = final_table.index_select(0, final_indices)
