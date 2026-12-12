@@ -18,6 +18,7 @@ def _q4k_linear_kernel(
     IN_FEATURES: tl.constexpr,
     BLOCKS_PER_ROW: tl.constexpr,
     TOKENS: tl.constexpr,
+    OUT_FEATURES: tl.constexpr,
 ):
     row = tl.program_id(0)
     token = tl.program_id(1)
@@ -50,7 +51,7 @@ def _q4k_linear_kernel(
         values = (d * scale * quant - dmin * minimum) * x
         total += values
     result = tl.sum(total, 0)
-    tl.store(output + token * (tl.num_programs(0)) + row, result)
+    tl.store(output + token * OUT_FEATURES + row, result)
 
 
 def q4k_linear(weights: torch.Tensor, activations: torch.Tensor) -> torch.Tensor:
@@ -71,7 +72,7 @@ def q4k_linear(weights: torch.Tensor, activations: torch.Tensor) -> torch.Tensor
     output = torch.empty((tokens, out_features), device=activations.device, dtype=torch.float32)
     _q4k_linear_kernel[(out_features, tokens)](
         weights, activations, output,
-        in_features, in_features // 256, tokens,
+        in_features, in_features // 256, tokens, out_features,
         num_warps=8,
     )
     return output
