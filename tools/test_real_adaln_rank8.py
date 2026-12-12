@@ -75,8 +75,9 @@ def main() -> None:
     if table_tensor is None or weight_tensor is None or bias_tensor is None:
         raise KeyError("Missing rank-8 AdaLN table/weight/bias")
     table = float_tensor(table_tensor, (1025, RANK), "adaln_t_table").cuda()
-    # GGUF stores reversed dimensions: logical PyTorch weight is [96768, 8].
-    weight = float_tensor(weight_tensor, (RANK, 3 * 6 * HIDDEN), "adaln weight").T.contiguous().cuda()
+    # GGUF metadata lists reversed dimensions, but its raw row-major payload
+    # reshapes directly to the logical PyTorch [out_features, rank] matrix.
+    weight = float_tensor(weight_tensor, (3 * 6 * HIDDEN, RANK), "adaln weight").cuda()
     bias = float_tensor(bias_tensor, (3 * 6 * HIDDEN,), "adaln bias").cuda()
     log(start, f"Loaded table={tuple(table.shape)} | projection={tuple(weight.shape)} | bias={tuple(bias.shape)}")
 
