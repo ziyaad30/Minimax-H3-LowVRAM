@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small-sequence block-0 execution smoke test using real MiniMax-H3 GGUF weights.
+"""Sequence-scaled block-0 execution test using real MiniMax-H3 GGUF weights.
 
 The operation order follows the official Diffusers MiniMax-H3 transformer
 implementation. The GGUF's rank-8 AdaLN representation is applied using the
@@ -28,7 +28,7 @@ MODEL_PATH = Path(
     r"\minimax_h3_fl2va_pruned-Q4_K.gguf"
 )
 BLOCK_ID = 0
-SEQUENCE_LENGTH = 6
+SEQUENCE_LENGTH = 64
 ROW_CHUNK = 512
 DECODE_WORKERS = 8
 MAX_PENDING = DECODE_WORKERS
@@ -240,13 +240,13 @@ def main() -> None:
     seq = SEQUENCE_LENGTH
     hidden = torch.randn(seq, HIDDEN_SIZE, device=device, dtype=torch.float32) * 0.02
     # Exercise all modality-specific AdaLN rows in a single packed sequence.
-    tags = torch.tensor([0, 1, 2, 0, 1, 2][:seq], device=device, dtype=torch.long)
+    tags = torch.arange(seq, device=device, dtype=torch.long).remainder(3)
     timestep_indices = torch.zeros(seq, device=device, dtype=torch.long)
     adaln_indices = timestep_indices * 3 + tags
     positions = torch.stack(
         (
-            torch.arange(seq, device=device, dtype=torch.float32) % 3,
-            torch.arange(seq, device=device, dtype=torch.float32) // 3,
+            torch.arange(seq, device=device, dtype=torch.float32) % 8,
+            torch.arange(seq, device=device, dtype=torch.float32) // 8,
             torch.arange(seq, device=device, dtype=torch.float32) % 2,
         ),
         dim=-1,
