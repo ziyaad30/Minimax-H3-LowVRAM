@@ -79,8 +79,6 @@ AUDIO_SAMPLE_RATE = 32_000
 AUDIO_LATENT_RATE = 40
 
 # Streaming/memory defaults. These are tunable, not architecture limits.
-# cuBLASLt acceleration for QKV, attention output and MLP FC1.
-TRANSFORMER_CUBLASLT_PROJECTIONS = True  # Enabled directly in code; no environment variable needed.
 TRANSFORMER_ROW_TILE = 512
 ATTENTION_QUERY_TILE = 128
 TRANSFORMER_CLEANUP_INTERVAL = 4
@@ -133,6 +131,5 @@ __all__ = [
     "AUDIO_FLOW_SHIFT", "AUDIO_SAMPLE_RATE", "AUDIO_LATENT_RATE",
     "TRANSFORMER_ROW_TILE", "ATTENTION_QUERY_TILE",
     "TRANSFORMER_CLEANUP_INTERVAL", "OUTPUT_HEAD_ROW_TILE",
-    "TRANSFORMER_CUBLASLT_PROJECTIONS",
     "validate_steps", "validate_sampler", "validate_model_paths",
 ]
