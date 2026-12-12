@@ -6,6 +6,8 @@
 #include <unordered_map>
 #include <string>
 #include <climits>
+#include <algorithm>
+#include <limits>
 #include <vector>
 
 #define CHECK_CUBLAS(expr) do { cublasStatus_t s=(expr); TORCH_CHECK(s==CUBLAS_STATUS_SUCCESS, "cuBLASLt error ", (int)s, " at ", #expr); } while(0)
