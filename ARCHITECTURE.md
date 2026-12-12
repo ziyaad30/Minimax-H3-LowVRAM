@@ -1285,3 +1285,29 @@ The user's working reference implementation is `https://github.com/ziyaad30/LowV
 The reference project's image resizing dependency is **Scalerack** (`scalerack>=0.3.1,<0.4.0` in its requirements). Preserve this dependency and inspect its actual resize API/behavior before implementing image sizing or first-frame conditioning. Do not substitute a generic Pillow resize or claim equivalent quality without validation.
 
 These are known-good reference components, not permission to import the reference repository as a runtime dependency. Keep this project standalone and adapt only the required implementation, with its licenses/notices respected. Validate VAE encode/decode and image-resize parity independently before integrating them into full generation.
+
+
+## Verified real transformer and production sampler modules
+
+The real 50-block + final-output-head test has passed on the target GTX 1650:
+- Packed hidden sequence: 5,029 rows × 5,376 features.
+- Real GGUF transformer: all 50 blocks passed.
+- Real final heads: audio (404, 32), video (4,608, 96).
+- Peak CUDA allocation: approximately 2,353 MiB.
+- Input video/audio latents were synthetic; this was not a denoising or media-generation test.
+
+Production modules now being assembled:
+- `studio/transformer.py`: persistent GGUF reader, one-block-at-a-time Q4_K streaming, rank-8 AdaLN, multimodal RoPE, chunked joint attention, SwiGLU, and block progress callbacks. It returns final hidden states; it does not own prompt encoding or final output projections.
+- `studio/output_heads.py`: final AdaLN and streamed video/audio output projections.
+- `studio/scheduler.py`: independent Euler and RES Multistep schedule construction plus synchronized video/audio updates.
+- `studio/sampler.py`: reusable joint denoising loop. It calls the model once per step and accepts a model-forward callback, keeping scheduler choice separate from transformer execution.
+- `studio/packing.py`: latent patchification, packed sequence metadata, and modality input projections.
+
+Supported sampler names are `euler` and `res_multistep`. The configured step range is 1–20; 8 is the recommended starting point for the pruned checkpoint without Turbo LoRA, not a fixed setting. Euler uses the shifted `steps+1` linear sigma grid from the reference H3 flow scheduler. RES Multistep uses the reference 1000-entry sigma table and its second-order update with Euler boundary behavior. Video/audio shifts default to 12.0/3.0.
+
+Current tests:
+- `tools/test_scheduler_options.py`: both schedules and coupled updates across every step count 1–20.
+- `tools/test_joint_sampler.py`: production sampler loop with a deterministic tiny model.
+- `tools/test_real_50_block_stream.py`: production `H3Transformer` plus real final heads, with synthetic latents.
+
+The remaining critical integration is the real denoising callback: pack current video/audio latents, assemble joint embeddings, run `H3Transformer`, apply `H3OutputHeads`, then unpatchify/unpack predictions before returning them to `JointFlowSampler`. After that, decode with the proven reference video/audio VAEs and mux the synchronized output. Do not rewrite those VAEs.
