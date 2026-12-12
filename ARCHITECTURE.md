@@ -563,3 +563,17 @@ Peak VRAM has risen substantially from 715.2 MiB at 2048 tokens to 1417.5 MiB at
 The temporary reference test is configured for 5120 packed tokens, with video/text/audio modality tags cycling and a 160-column synthetic spatial position grid. All real block-0 weights and the same Q4_K-to-FP32 cache and attention path are retained.
 
 This is deliberately a smaller increment after the 4096-token run reached 1417.5 MiB peak CUDA allocation. Run `tools/test_block0_reference.py` in PyCharm and watch GPU memory and system RAM. Stop if VRAM approaches the 4 GiB device limit or Windows begins paging heavily. Do not change the sequence length or substitute a different attention path during the run.
+
+
+### Block-0 sequence scaling — 5120 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=913
+H3 block-0 real-weight execution: PASS | seq=5120 | modalities=video,text,audio | output=(5120, 5376) | checksum=-9581193.303106 | peak_vram_mb=1770.7
+Resident host FP32 projections=1.436 GiB
+```
+
+The 5120-token mixed-modality real-weight block-0 test completed in 5.0 seconds total. Peak CUDA allocation was 1770.7 MiB, while the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This remains an isolated block test with deterministic synthetic inputs, not end-to-end model inference.
+
+Peak CUDA allocation continues to rise with sequence length: 1417.5 MiB at 4096 tokens and 1770.7 MiB at 5120 tokens. Next target is 6144 tokens, a 20% increment. Continue monitoring total GPU use, not only this test's PyTorch peak, because the desktop and CUDA context also consume VRAM.
