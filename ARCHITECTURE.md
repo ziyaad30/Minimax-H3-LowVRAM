@@ -902,3 +902,25 @@ Current assumptions are explicitly printed and must be checked against the offic
 
 The calculator is an estimate only. It does not run H3, predict ETA, or claim that a candidate fits the GTX 1650. In particular, the attention-area ratio is a theoretical dense-sequence comparison, not an estimate of PyTorch SDPA's actual memory use. Candidate 16:9 dimensions that are not multiples of 32 are rounded up for the token grid; the output crop/pad implications are printed. The next correctness task after running this calculator is to reconcile these assumptions with the official H3 VAE and FL2VA packing implementation, then build a representative real-shape attention/projection benchmark.
 
+## Corrected FL2VA packed-sequence calculation
+
+The initial workload calculator used an assumed 124-frame legal duration and rounded non-aligned dimensions upward. That is not the released inference path. The public FL2VA inference implementation directly allocates:
+- `video_latent_t = ((num_frames - 5) // 17) * 5 + 2`
+- `audio_latent_t = round(num_frames / 24.0 * 40.0)`
+- Video latent spatial dimensions `height // 16`, `width // 16`.
+- Video patchification uses `1 x 2 x 2`, so video rows are `latent_t * (latent_h // 2) * (latent_w // 2)`.
+- Audio packing is channel-major: `audio_channel * audio_t` rows (two channels for stereo).
+- FL2VA packed sequence length is `text_len + cond_rows + audio_rows + video_rows`; each keyframe condition adds one spatial video patch grid.
+
+The VAE processor aligns spatial dimensions by cropping down to a multiple of `latent_patch_size * vae_ratio` (32 pixels for this checkpoint), not by rounding dimensions upward. The revised calculator mirrors these formulas, uses 121 frames as the user's previously cited five-second workload, includes a clearly labeled illustrative 256 text-token length, and allows 0/1/2 keyframes via constants. Replace the illustrative text length with the actual Qwen3-VL prompt embedding length before treating the packed total as exact.
+
+For 121 frames: video latent T=32; audio latent T=202 per channel / 404 stereo rows. At 768x432, the VAE-aligned canvas is 768x416, video rows=9,984, and video+audio+illustrative text sequence=10,644 with no keyframe condition. One keyframe adds 312 condition rows. This is a much more faithful shape target than the earlier 12,846-token estimate.
+
+Architecture source cross-checks:
+- Official H3 README documents 16x spatial and 4x temporal visual compression, 1x2x2 patching, 40 Hz audio latents per channel, and that the initial public release uses full attention while sparse attention is not yet released.
+- Official FL2VA VAE config sets `vae_clip_length=17`, `vae_token_drop=3`.
+- Independent public inference implementation and packed-sequence builder expose the exact latent allocation and packed-row formulas above:
+  `ByteDance-Seed/VeOmni/veomni/models/diffusers/minimax_h3/inference.py`,
+  `.../minimax_h3_core/minimax_h3_dit.py`,
+  `.../minimax_h3_core/packed_sequence.py`.
+
