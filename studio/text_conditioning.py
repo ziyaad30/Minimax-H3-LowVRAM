@@ -64,6 +64,14 @@ def _rms_norm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     return x * torch.rsqrt(x.float().square().mean(dim=-1, keepdim=True) + EPS) * weight
 
 
+def _checkpoint_swiglu(x: torch.Tensor) -> torch.Tensor:
+    """MiniMax-H3 GGUF FC1 order is [gate, value], unlike Diffusers."""
+    if x.shape[-1] % 2:
+        raise ValueError("SwiGLU input width must be divisible by two")
+    gate, value = x.chunk(2, dim=-1)
+    return F.silu(gate.float()) * value.float()
+
+
 def _q4_payload(tensor, out_features: int, in_features: int, name: str) -> np.ndarray:
     if tensor.tensor_type != GGMLQuantizationType.Q4_K:
         raise TypeError(f"{name}: expected Q4_K, got {tensor.tensor_type}")
@@ -195,13 +203,10 @@ def refine_text_embeddings(
         residual = x
         normalized = _rms_norm(x, norm2)
         fc1 = _q4_linear(normalized, fc1_raw, 2*FFN, HIDDEN, f"refiner{block}.fc1", start)
-        # The original MiniMax-H3 GGUF stores fused FC1 as [gate, value].
-        # Preserve the checkpoint order: SiLU(gate) * value.
-        gate, value = fc1.chunk(2, dim=-1)
-        mlp_hidden = (F.silu(gate.float()) * value.float()).to(torch.float16)
+        mlp_hidden = _checkpoint_swiglu(fc1).to(torch.float16)
         ff_out = _q4_linear(mlp_hidden, fc2_raw, HIDDEN, FFN, f"refiner{block}.fc2", start)
         x = residual + ff_out.float()
-        del residual, normalized, fc1, gate, value, mlp_hidden, ff_out
+        del residual, normalized, fc1, mlp_hidden, ff_out
         del norm1, norm2, q_norm, k_norm, qkv_raw, out_raw, fc1_raw, fc2_raw
         gc.collect()
         if device.type == "cuda":
