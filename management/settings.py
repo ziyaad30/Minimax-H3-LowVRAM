@@ -83,6 +83,8 @@ TRANSFORMER_ROW_TILE = 512
 ATTENTION_QUERY_TILE = 128
 TRANSFORMER_CLEANUP_INTERVAL = 4
 OUTPUT_HEAD_ROW_TILE = 8
+# Bounded host-side AdaLN output cache; 320 MiB retains eight two-timestep plans.
+ADALN_CACHE_MAX_MIB = max(0, int(os.getenv("H3_ADALN_CACHE_MIB", "320")))
 
 
 def validate_steps(steps: int) -> int:
@@ -130,6 +132,6 @@ __all__ = [
     "DEFAULT_SAMPLER", "SUPPORTED_SAMPLERS", "VIDEO_FLOW_SHIFT",
     "AUDIO_FLOW_SHIFT", "AUDIO_SAMPLE_RATE", "AUDIO_LATENT_RATE",
     "TRANSFORMER_ROW_TILE", "ATTENTION_QUERY_TILE",
-    "TRANSFORMER_CLEANUP_INTERVAL", "OUTPUT_HEAD_ROW_TILE",
+    "TRANSFORMER_CLEANUP_INTERVAL", "OUTPUT_HEAD_ROW_TILE", "ADALN_CACHE_MAX_MIB",
     "validate_steps", "validate_sampler", "validate_model_paths",
 ]
