@@ -888,3 +888,17 @@ The previous 5,120-token, 50-block synthetic stream passed:
 - Four-block working-set trims succeeded throughout.
 
 Next test is set to 6,144 tokens, preserving all 50 blocks, tile-on-demand Q4_K projection, and four-block trimming. This gives headroom over the estimated 5,742-token 512 × 288 / 124-frame joint video-audio workload. It remains a synthetic hidden-state capacity test; it does not yet include the real modality packing, text-conditioning path, token-refiner, VAE, or denoising loop.
+
+## Real five-second FL2VA workload estimator
+
+Added `tools/analyze_fl2va_workload.py` to replace arbitrary sequence-length sweeps with a resolution-driven estimate. It reports the requested and aligned spatial canvas, video token count, stereo-audio token estimate, joint sequence length, and the dense-attention area ratio relative to the 6,144-token synthetic test.
+
+Current assumptions are explicitly printed and must be checked against the official VAE/tokenizer implementation before being treated as exact:
+- 24 FPS and the next legal H3 VAE frame count in the documented 17n+5 layout (124 frames, approximately 5.167 seconds).
+- 37 temporal video latent frames for that layout.
+- 16x video spatial VAE downsampling followed by 2x2 transformer patching (32-pixel input alignment).
+- 40 audio latent steps/second/channel, stereo.
+- Text conditioning is not added to the self-attention sequence estimate; verify its actual attention path.
+
+The calculator is an estimate only. It does not run H3, predict ETA, or claim that a candidate fits the GTX 1650. In particular, the attention-area ratio is a theoretical dense-sequence comparison, not an estimate of PyTorch SDPA's actual memory use. Candidate 16:9 dimensions that are not multiples of 32 are rounded up for the token grid; the output crop/pad implications are printed. The next correctness task after running this calculator is to reconcile these assumptions with the official H3 VAE and FL2VA packing implementation, then build a representative real-shape attention/projection benchmark.
+
