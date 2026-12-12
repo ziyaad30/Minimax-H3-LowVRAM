@@ -140,9 +140,10 @@ def main():
         if tile == 128:
             continue
         try:
-            candidate, elapsed, peak = measure(
-                lambda tile=tile: global_attention(q, k, v, tile)
-            )
+            def run_exact_tile():
+                return global_attention(q, k, v, tile)
+
+            candidate, elapsed, peak = measure(run_exact_tile)
             print(
                 f"EXACT | tile={tile} time={elapsed:.3f}s "
                 f"speedup={ref_time / elapsed:.2f}x peak={peak:.0f}MiB "
@@ -158,13 +159,14 @@ def main():
     print("SECTION | approximate temporal-window sweep", flush=True)
     for radius in TEMPORAL_RADII:
         try:
-            candidate, elapsed, peak = measure(
-                lambda radius=radius: temporal_window_attention(
+            def run_temporal_radius():
+                return temporal_window_attention(
                     q, k, v, text_audio_rows=text_audio_rows,
                     video_frames=plan.latent_t, spatial_rows=spatial_rows,
                     radius=radius,
                 )
-            )
+
+            candidate, elapsed, peak = measure(run_temporal_radius)
             print(
                 f"WINDOW | radius={radius} frames={2 * radius + 1} "
                 f"time={elapsed:.3f}s speedup={ref_time / elapsed:.2f}x "
