@@ -139,29 +139,19 @@ Thus: 535 - 4 + 1 = 532. This is a recognized pruned-rank8 layout, not three une
 Reference for the transformation mechanics: [Wan2GP prune_checkpoint.py](https://github.com/deepbeepmeep/Wan2GP/blob/main/models/minimax_h3/prune_checkpoint.py). This is architecture research only; this project remains a fresh standalone implementation.
 
 
-## Temporary engineering tools — cleanup required
+## Development test tools
 
-Everything under `tools/` is development-only. These scripts are for audits, parity checks, and benchmarks; none may be imported, bundled, or invoked by the final Studio application. Before the final app milestone, remove the temporary scripts and retain only any explicitly approved standalone maintenance utility. Current temporary files:
+The `tools/` directory is temporary development support only. It is not imported by the standalone engine or final Studio application. Keep this directory deliberately small; add a test only when it protects a current, verified component.
 
-- `tools/inspect_gguf.py`
-- `tools/test_adaln_rank8.py`
-- `tools/test_q4_k.py`
-- `tools/test_q4_k_model.py`
-- `tools/test_q4_k_matmul.py`
-- `tools/test_q4_k_triton.py`
-- `tools/bench_q4_k_fp32.py`
-- `tools/bench_q4_k_fp32_chunks.py`
-- `tools/bench_block_fp32_residency.py`
-- `tools/bench_q4_k_decode_stream.py`
-- `tools/bench_q4_k_decoder_numpy.py`
-- `tools/bench_q4_k_decoder_direct.py`
-- `tools/bench_q4_k_decoder_parallel.py`
-- `tools/bench_parallel_fp32_projection.py`
-- `tools/test_parallel_fp32_projection_parity.py`
-- `tools/bench_all_q4_k_parallel.py`
+Retained PyCharm-run tests:
+- `tools/test_real_embeddings_block0.py` — integrated real text conditioning, real modality input projections and real block-0 weights/AdaLN/RoPE; video/audio latent values remain synthetic.
+- `tools/test_text_encoder.py` — isolated Qwen3-VL + ClipProj smoke test.
+- `tools/test_fl2va_packing.py` — CPU patchification/packing round-trip and shape test.
+- `tools/test_q4_k.py` — independent Q4_K decoder parity reference.
+- `tools/test_q4_k_model.py` — sampled real-checkpoint Q4_K decode parity.
+- `tools/test_q4_k_matmul.py` — sampled real-checkpoint Q4_K projection parity.
 
-The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Do not select a decoder until measured on the target machine.
-
+One-off benchmark, tensor-inspection, superseded component-test, and invalid synthetic-stack scripts are removed once their findings are recorded here. Do not recreate them unless a specific unresolved engineering question requires a focused test. Never import, bundle, or invoke these scripts from the production app.
 
 ## Q4_K decoder benchmark findings — block 0
 
