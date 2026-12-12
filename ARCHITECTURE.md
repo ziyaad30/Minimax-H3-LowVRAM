@@ -741,3 +741,18 @@ The four-block rerun with two decode workers passed:
 Reducing workers from four to two lowered peak RAM only from 14.1 to 14.0 GiB and increased decode time. Concurrent worker count is not the dominant memory cost.
 
 Next experiment changes the cache strategy rather than worker count: retain mapped Q4_K payload views and decode each FP32 output-row tile immediately before its CUDA projection. Discard each decoded tile immediately after projection. This avoids materializing the four full FP32 matrices (1.436 GiB per block) on the host. It deliberately trades potential extra CPU decode time for a much smaller live FP32 host working set. The same four blocks and 4096-token synthetic sequence are retained for an apples-to-apples memory test. The script is temporary and is not production inference code.
+
+## Tile-on-demand Q4_K streaming result: four blocks, 4096 tokens
+
+User-run result: PASS for blocks 0–3 using tile-on-demand FP32 decoding.
+
+- All four blocks produced finite [4096, 5376] outputs.
+- Each block indexes only 0.202 GiB of mapped Q4_K projection payloads rather than materializing a 1.436 GiB FP32 cache.
+- System RAM: 11.6 GiB initially; 12.8 GiB peak/final. It increased gradually from 12.2 to 12.8 GiB across the four blocks, without the previous 14 GiB pressure.
+- CUDA peak remained 1498.1 MB.
+- Total elapsed time: 12.5 seconds, versus 17.4 seconds for the prior two-worker full-FP32-cache test and 16.1 seconds for the four-worker cache test.
+- All four per-block checksums match the earlier full-FP32-cache run; final checksum 9245472.321334.
+
+This is the best measured host-memory and runtime profile so far. The improvement comes from retaining mapped Q4_K payloads and decoding only one FP32 row tile immediately before its CUDA projection. The full FP32 matrices are no longer resident in host RAM.
+
+Next validation: extend the same tile-on-demand path to eight sequential blocks (0–7), keeping sequence length at 4096 and decode workers at one. This checks additional cache/mapping cycles without increasing activation memory. Monitor RAM; stop if it approaches 14 GiB. This remains synthetic-input block execution, not full-model parity or generation.
