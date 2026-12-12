@@ -124,3 +124,16 @@ Deliverables:
 - Minimal CPU reference tests for Q4_K decoding and representative matrix operations.
 
 No production engine code should be written until the checkpoint audit is complete.
+
+## Confirmed Q4_K checkpoint format: rank-8 pruned AdaLN
+
+The official FL2VA index has 535 tensor names; the audited GGUF has 532. This is explained by the pruned AdaLN representation:
+
+- Four full-format tensors are absent: `time_embedder.proj_in.weight`, `time_embedder.proj_in.bias`, `time_embedder.proj_out.weight`, and `time_embedder.proj_out.bias`.
+- They are replaced by `adaln_t_table`, logical shape `[1025, 8]` (GGUF dimension order `[8, 1025]`).
+- AdaLN projection weights retain their names but are rank-8 compressed. Block 0 has logical shape `[96768, 8]` (GGUF order `[8, 96768]`).
+- The conversion folds the time-embedding curve into the shared table and compresses each per-layer AdaLN projection into the 8-dimensional basis. The runtime interpolates the table over normalized timesteps before applying each layer's projection.
+
+Thus: 535 - 4 + 1 = 532. This is a recognized pruned-rank8 layout, not three unexplained missing tensors. The runtime must implement table interpolation and rank-8 AdaLN; it must not expect the four full-format time-embedding tensors.
+
+Reference for the transformation mechanics: [Wan2GP prune_checkpoint.py](https://github.com/deepbeepmeep/Wan2GP/blob/main/models/minimax_h3/prune_checkpoint.py). This is architecture research only; this project remains a fresh standalone implementation.
