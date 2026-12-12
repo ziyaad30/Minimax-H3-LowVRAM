@@ -180,7 +180,7 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 ## 2026-12-12 — Single-script Turbo LoRA compatibility test
 
 - Use only `tools/test_turbo_lora.py` for the initial FL2V Turbo LoRA preflight; do not proliferate separate test scripts.
-- The test validates the ComfyUI fused-projection safetensors inventory and dimensions against the standalone 50-block Q4_K transformer, including fused QKV, attention output, MLP FC1/FC2, alpha and rank.
+- The test validates the ComfyUI fused-projection safetensors inventory and dimensions against the standalone 50-block Q4_K transformer, including fused QKV, attention output, MLP FC1/FC2, alpha and rank. Rank is recorded per projection pair; different targets may legitimately use different ranks (for example, 128 and 384). Scaling is calculated as alpha divided by that pair's own rank.
 - It validates low-rank arithmetic against a small dense reference, then applies block 1's adapter factors to actual Q4_K projection outputs. It does not load the full LoRA state-dict or write intermediate files.
 - This is a compatibility/projection test only. It does not establish FL2V conditioning support, full 50-block Turbo denoising, four-step quality, or production integration. Do not add the adapter to production until those are separately established.
 - Run from the project root with `python tools/test_turbo_lora.py`. Optional `--lora` and `--model` arguments override the configured checkpoint paths.
