@@ -191,6 +191,45 @@ def _apply_partial_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -
     return torch.cat((rotated * cos + rotate_half * sin, passed), dim=-1)
 
 
+@torch.inference_mode()
+def _decode_q4k_cuda(raw_blocks: np.ndarray, row_count: int, input_width: int) -> torch.Tensor:
+    """Decode a streamed Q4_K row tile on CUDA; never expand weights on the CPU."""
+    if input_width % 256:
+        raise ValueError(f"Q4_K input width is not block-aligned: {input_width}")
+    block_count = row_count * (input_width // 256)
+    raw_array = np.asarray(raw_blocks, dtype=np.uint8).reshape(-1)
+    expected = block_count * 144
+    if raw_array.size != expected:
+        raise ValueError(f"Q4_K tile byte count mismatch: {raw_array.size} != {expected}")
+
+    # GGUFReader exposes a read-only mmap view. Copy only the compact 144-byte
+    # quantized blocks to CUDA; dequantization and expanded FP32 storage stay there.
+    packed = torch.from_numpy(raw_array.copy()).to(device="cuda")
+    blocks = packed.view(block_count, 144)
+    factors = blocks[:, :4].contiguous().view(torch.float16).to(torch.float32)
+    d, dmin = factors[:, 0:1], factors[:, 1:2]
+    scales = blocks[:, 4:16].to(torch.int32)
+    quants = blocks[:, 16:144].to(torch.int32)
+
+    parts = []
+    for group in range(4):
+        q = quants[:, group * 32:(group + 1) * 32]
+        for half in range(2):
+            index = group * 2 + half
+            if index < 4:
+                scale = scales[:, index] & 63
+                minimum = scales[:, index + 4] & 63
+            else:
+                scale = (scales[:, index + 4] & 15) | ((scales[:, index - 4] >> 6) << 4)
+                minimum = (scales[:, index + 4] >> 4) | ((scales[:, index] >> 6) << 4)
+            q_values = (q & 15) if half == 0 else (q >> 4)
+            parts.append(
+                (d * scale[:, None].to(torch.float32)) * q_values.to(torch.float32)
+                - (dmin * minimum[:, None].to(torch.float32))
+            )
+    return torch.cat(parts, dim=1).reshape(row_count, input_width)
+
+
 def _project_q4k(
     x: torch.Tensor,
     tensor,
@@ -210,18 +249,16 @@ def _project_q4k(
         raise ValueError(f"{name}: expected Q4_K payload {expected}, got {raw.shape}")
 
     output = torch.empty((x.shape[0], out_features), device="cuda", dtype=torch.float32)
+    activation = x.float()
     for row0 in range(0, out_features, row_tile):
         row1 = min(row0 + row_tile, out_features)
         b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
-        decoded = Q4_K.dequantize_blocks(raw[b0:b1])
-        matrix = np.asarray(decoded, dtype=np.float32).reshape(row1 - row0, in_features)
-        weight = torch.from_numpy(matrix.copy()).to("cuda")
-        output[:, row0:row1].copy_(F.linear(x.float(), weight))
-        del decoded, matrix, weight
+        weight = _decode_q4k_cuda(raw[b0:b1], row1 - row0, in_features)
+        output[:, row0:row1].copy_(F.linear(activation, weight))
+        del weight
     if not bool(torch.isfinite(output).all()):
         raise FloatingPointError(f"{name} produced NaN/Inf")
     return output
-
 
 def _interpolate_table(table: torch.Tensor, timestep: float) -> torch.Tensor:
     coordinate = float(timestep) * (table.shape[0] - 1)
