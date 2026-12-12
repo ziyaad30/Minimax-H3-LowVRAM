@@ -53,6 +53,13 @@ def global_attention(q, k, v, query_tile):
     return out.squeeze(0).transpose(0, 1).contiguous()
 
 
+def global_attention_backend(q, k, v, backend):
+    from torch.nn.attention import sdpa_kernel
+
+    with sdpa_kernel(backends=[backend]):
+        return global_attention(q, k, v, 128)
+
+
 def temporal_window_attention(q, k, v, *, text_audio_rows, video_frames,
                               spatial_rows, radius):
     qh, kh, vh = (x.permute(1, 0, 2).unsqueeze(0) for x in (q, k, v))
@@ -153,6 +160,35 @@ def main():
             del candidate
         except torch.cuda.OutOfMemoryError:
             print(f"EXACT | tile={tile} OUT_OF_MEMORY", flush=True)
+            torch.cuda.empty_cache()
+        gc.collect()
+
+    print("SECTION | exact SDPA backend sweep", flush=True)
+    from torch.nn.attention import SDPBackend
+
+    backends = (
+        ("MATH", SDPBackend.MATH),
+        ("EFFICIENT", SDPBackend.EFFICIENT_ATTENTION),
+        ("FLASH", SDPBackend.FLASH_ATTENTION),
+    )
+    for backend_name, backend in backends:
+        try:
+            def run_backend():
+                return global_attention_backend(q, k, v, backend)
+
+            candidate, elapsed, peak = measure(run_backend)
+            print(
+                f"BACKEND | {backend_name} time={elapsed:.3f}s "
+                f"speedup={ref_time / elapsed:.2f}x peak={peak:.0f}MiB "
+                f"| {report_drift(reference, candidate)}",
+                flush=True,
+            )
+            del candidate
+        except (RuntimeError, NotImplementedError) as exc:
+            message = str(exc).splitlines()[0][:180]
+            print(f"BACKEND | {backend_name} unavailable: {message}", flush=True)
+        except torch.cuda.OutOfMemoryError:
+            print(f"BACKEND | {backend_name} OUT_OF_MEMORY", flush=True)
             torch.cuda.empty_cache()
         gc.collect()
 
