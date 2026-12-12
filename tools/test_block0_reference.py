@@ -105,7 +105,29 @@ def load_vector(tensor_map, name: str, expected_size: int) -> torch.Tensor:
     tensor = tensor_map.get(name)
     if tensor is None:
         raise KeyError(f"Missing tensor: {name}")
-    values = np.array(tensor.data, copy=True).reshape(-1)
+
+    # gguf-py exposes BF16 payloads as raw uint8 bytes because NumPy has no
+    # native BF16 dtype. Reinterpret pairs of bytes as little-endian uint16
+    # bit patterns, then let PyTorch perform the BF16 -> FP32 conversion.
+    raw = np.asarray(tensor.data)
+    if tensor.tensor_type == GGMLQuantizationType.BF16:
+        if raw.dtype == np.uint8:
+            if raw.size % 2:
+                raise ValueError(f"{name}: odd BF16 byte count {raw.size}")
+            bits = raw.reshape(-1).view("<u2").copy()
+        elif raw.dtype == np.uint16:
+            bits = raw.reshape(-1).astype("<u2", copy=True)
+        else:
+            raise TypeError(f"{name}: unexpected BF16 storage dtype {raw.dtype}")
+        if bits.size != expected_size:
+            raise ValueError(
+                f"{name}: {bits.size} BF16 values, expected {expected_size}"
+            )
+        return torch.from_numpy(bits).view(torch.bfloat16).to(
+            device="cuda", dtype=torch.float32
+        )
+
+    values = np.array(raw, copy=True).reshape(-1)
     if values.size != expected_size:
         raise ValueError(f"{name}: {values.size} values, expected {expected_size}")
     return torch.from_numpy(values.astype(np.float32, copy=False)).to("cuda")
