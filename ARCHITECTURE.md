@@ -840,3 +840,20 @@ Next controlled scale test: blocks 0–31, still sequence length 4096, tile-on-d
 ## Full 50-block streaming test queued
 
 The sequential tile-on-demand test has been configured to execute all 50 transformer blocks (0–49) in one run at sequence length 4096, retaining the proven four-block working-set trim cadence. This is a synthetic-input streaming/memory-lifecycle test, not a complete FL2VA generation test. Monitor RAM throughout; stop at 14 GiB or on any failed trim/block.
+
+
+## Full 50-block sequential stream — passed
+
+User completed the full 50-block tile-on-demand streaming test (blocks 0–49), sequence length 4096, with working-set trimming every four blocks.
+
+Observed:
+- All 50 blocks passed; every output was finite and shaped [4096, 5376].
+- All 13 trim calls succeeded (after blocks 3, 7, ..., 47, and final block 49).
+- System RAM ended at 11.1/15.9 GiB; it remained approximately 10.8–12.6 GiB during the run.
+- Process working set dropped to 0.00 GiB (rounded) at every trim and ended at 0.01 GiB.
+- Private committed memory stayed at 3.86 GiB.
+- CUDA peak stayed at 1498 MB.
+- Runtime 160.3 seconds; final synthetic-stream checksum 349830577.670.
+- This validates the full 50-block sequential execution and memory-trim lifecycle for the synthetic test path. It does not validate end-to-end FL2VA generation, conditioning, token-refiner, VAE, or model output quality.
+
+Next controlled capacity test: retain all 50 blocks and four-block trimming, raise sequence length from 4096 to 5120. Keep a hard stop at 14 GiB system RAM or 3.5 GiB CUDA allocation/peak. This is still a synthetic-input capacity test.
