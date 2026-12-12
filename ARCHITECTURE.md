@@ -801,3 +801,20 @@ The corrected Windows metrics are now available from the eight-block, 4096-token
 The stable private-memory figure, alongside the steadily increasing working set, strongly indicates that the rise is resident mapped GGUF file pages rather than accumulating private Python allocations. This is consistent with sequentially touching new regions of the memory-mapped checkpoint. It is not yet proven which Windows cache/mapping mechanism retains the pages.
 
 Apply the user's Krea 2 memory-management cadence: perform explicit GC and Windows working-set trim every four completed blocks, not after every block. The test now logs a trim result and its error code at each four-block boundary. Keep block count and sequence length unchanged for this diagnostic. Compare working-set/system-RAM values immediately before and after each trim. The cadence is a configurable engineering policy, not a fixed production-engine assumption.
+
+
+## Four-block Windows working-set trim — confirmed
+
+User reran the eight-block tile-on-demand test at 4096 tokens with explicit GC and Windows working-set trimming every four completed blocks.
+
+Observed:
+- First boundary, after block 3: system RAM 12.7 -> 11.5 GiB; process working set 1.74 -> 0.00 GiB.
+- Second boundary, after block 7: system RAM 12.1 -> 11.3 GiB; process working set 0.90 -> 0.00 GiB.
+- Private committed memory remained 3.86 GiB throughout both trims.
+- All eight synthetic block executions passed; final checksum remained -24253905.994059.
+- CUDA peak remained 1498 MB.
+- Total elapsed time: 24.9 seconds.
+
+This validates the Krea 2-style four-block trim cadence for this H3 test: resident working-set pages are reclaimed while private committed memory and the live CUDA hidden state remain available. Do not interpret a 0.00 GiB working-set reading as the process having no live allocations; it is the immediate post-trim resident working set rounded to two decimals.
+
+Next controlled scale test: extend to 16 sequential blocks (0–15), retain sequence length 4096, tile-on-demand Q4_K projection, and trim every four blocks. Keep compact progress output. Stop if system RAM approaches 14 GiB or the trim fails. This is still synthetic-input block execution, not full FL2VA generation or full-model correctness.
