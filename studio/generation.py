@@ -191,20 +191,48 @@ def generate_video(request: dict, cancel: threading.Event,
     audio_noise = torch.randn(audio_shape, generator=generator)
     torch.cuda.reset_peak_memory_stats()
 
+    total_blocks = cfg["steps"] * 50
+    accumulated_forward_seconds = 0.0
+    current_progress_step = 0
+    current_step_elapsed = 0.0
+
     def model_progress(event: dict):
+        nonlocal accumulated_forward_seconds, current_progress_step, current_step_elapsed
         if cancel.is_set():
             return False
         stage = event.get("stage")
         if stage == "memory_trim":
-            report("trim", f"Memory trim after block {event.get('block')}/50",
-                   5 + int(event.get("block", 0) / 50 * 65),
+            block = int(event.get("block", 0))
+            step = int(event.get("step", 1))
+            completed = (step - 1) * 50 + block
+            report("trim", f"Memory trim after step {step}/{cfg['steps']} block {block}/50",
+                   5 + int(completed / total_blocks * 70),
+                   step=step, steps=cfg["steps"], block=block, blocks=50,
+                   completed_blocks=completed, total_blocks=total_blocks,
                    detail=event.get("report", ""))
         elif stage == "transformer_block":
             block = int(event.get("block", 0))
-            report("transformer", f"Transformer block {block}/50",
-                   5 + int(block / 50 * 65), block=block, blocks=50,
+            step = int(event.get("step", 1))
+            if step > current_progress_step:
+                if current_progress_step and current_step_elapsed > 0:
+                    accumulated_forward_seconds += current_step_elapsed
+                current_progress_step = step
+                current_step_elapsed = 0.0
+            current_step_elapsed = max(
+                current_step_elapsed, float(event.get("total_elapsed_s") or 0.0)
+            )
+            completed = min(total_blocks, (step - 1) * 50 + block)
+            elapsed_blocks = accumulated_forward_seconds + current_step_elapsed
+            average_block_seconds = elapsed_blocks / max(1, completed)
+            eta_seconds = max(0.0, (total_blocks - completed) * average_block_seconds)
+            report("transformer",
+                   f"Step {step}/{cfg['steps']} · transformer block {block}/50",
+                   5 + int(completed / total_blocks * 70),
+                   step=step, steps=cfg["steps"], block=block, blocks=50,
+                   completed_blocks=completed, total_blocks=total_blocks,
+                   eta_seconds=round(eta_seconds),
                    block_elapsed=event.get("elapsed_s"),
-                   total_elapsed=event.get("total_elapsed_s"),
+                   total_elapsed=round(elapsed_blocks, 2),
                    cuda_allocated_mib=event.get("cuda_mib"))
         elif stage == "model_forward_complete":
             report("denoise", f"Denoising step {event.get('step')}/{event.get('steps')}",
