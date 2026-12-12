@@ -598,3 +598,10 @@ Resident host FP32 projections=1.436 GiB
 The 6144-token mixed-modality real-weight block-0 test completed in 5.2 seconds total. Peak CUDA allocation was 2119.9 MiB; active-block FP32 host projections remained 1.436 GiB. Output validation passed. This is still a single-block test with deterministic synthetic inputs, not full-model inference.
 
 Next target: 7168 tokens (about a 16.7% increment). At this point the measured PyTorch peak is already 2.12 GiB, so the run must be stopped if total device usage approaches 3.5 GiB. Leave room for desktop display and CUDA context allocations.
+
+
+### Next block-0 test — 7168-token mixed-modality sequence
+
+The temporary reference test is configured for 7168 packed tokens, with video/text/audio modality tags cycling and a 224-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache and attention implementation.
+
+The previous 6144-token run reached 2119.9 MiB PyTorch peak CUDA allocation. Before running, check total device memory (including desktop and CUDA context); stop if total use approaches 3.5 GiB. Also watch system RAM and paging. Do not change sequence length or attention implementation during the test.
