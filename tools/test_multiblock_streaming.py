@@ -48,41 +48,58 @@ def log(message: str) -> None:
 
 
 def memory_snapshot() -> str:
-    """Compact Windows system/process memory snapshot; no extra dependency."""
+    """Reliable Windows system, resident-set, and private-commit snapshot."""
     try:
+        from ctypes import wintypes
+
         class MEMORYSTATUSEX(ctypes.Structure):
             _fields_ = [
-                ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                ("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
                 ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
                 ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
                 ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
                 ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
             ]
-        status = MEMORYSTATUSEX()
-        status.dwLength = ctypes.sizeof(status)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
-        total_gb = status.ullTotalPhys / 1024**3
-        used_gb = total_gb - status.ullAvailPhys / 1024**3
+
         class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
             _fields_ = [
-                ("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                ("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
                 ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
                 ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
                 ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
                 ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
                 ("PrivateUsage", ctypes.c_size_t),
             ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MEMORYSTATUSEX)]
+        kernel32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi.GetProcessMemoryInfo.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS_EX), wintypes.DWORD
+        ]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(status)
+        if not kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        total = status.ullTotalPhys / 1024**3
+        used = total - status.ullAvailPhys / 1024**3
+
         counters = PROCESS_MEMORY_COUNTERS_EX()
         counters.cb = ctypes.sizeof(counters)
-        handle = ctypes.windll.kernel32.GetCurrentProcess()
-        ok = ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
-        if ok:
-            ws = counters.WorkingSetSize / 1024**3
-            private = counters.PrivateUsage / 1024**3
-            return f"system={used_gb:.1f}/{total_gb:.1f}GiB proc_ws={ws:.2f}GiB private={private:.2f}GiB"
-        return f"system={used_gb:.1f}/{total_gb:.1f}GiB proc_metrics=unavailable"
-    except Exception:
-        return "system_ram=unavailable"
+        if not psapi.GetProcessMemoryInfo(
+            kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb
+        ):
+            error = ctypes.get_last_error()
+            return f"system={used:.1f}/{total:.1f}GiB proc_metrics=error:{error}"
+        ws = counters.WorkingSetSize / 1024**3
+        private = counters.PrivateUsage / 1024**3
+        return f"system={used:.1f}/{total:.1f}GiB proc_ws={ws:.2f}GiB private={private:.2f}GiB"
+    except Exception as exc:
+        return f"proc_metrics=unavailable({type(exc).__name__})"
 
 
 def decode_numpy_q4k(raw: np.ndarray) -> np.ndarray:
