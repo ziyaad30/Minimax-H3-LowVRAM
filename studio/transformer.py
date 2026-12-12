@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import gc
 import math
+import os
 import time
+from ctypes import (
+    Structure, c_size_t, WinDLL, CDLL, POINTER, sizeof, byref,
+    WinError, c_int, util as ctypes_util, wintypes,
+)
 from pathlib import Path
 from typing import Callable
 
@@ -34,6 +39,86 @@ RANK = 8
 DEFAULT_ROW_TILE = TRANSFORMER_ROW_TILE
 DEFAULT_QUERY_TILE = ATTENTION_QUERY_TILE
 NORM_EPS = 1e-5
+
+
+class _PROCESS_MEMORY_COUNTERS_EX(Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", c_size_t),
+        ("WorkingSetSize", c_size_t),
+        ("QuotaPeakPagedPoolUsage", c_size_t),
+        ("QuotaPagedPoolUsage", c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", c_size_t),
+        ("QuotaNonPagedPoolUsage", c_size_t),
+        ("PagefileUsage", c_size_t),
+        ("PeakPagefileUsage", c_size_t),
+        ("PrivateUsage", c_size_t),
+    ]
+
+
+def _process_memory_mb() -> tuple[float, float]:
+    """Return current process working-set and private-commit usage in MiB."""
+    if os.name != "nt":
+        return 0.0, 0.0
+    kernel32 = WinDLL("kernel32", use_last_error=True)
+    psapi = WinDLL("psapi", use_last_error=True)
+    process = kernel32.GetCurrentProcess()
+    counters = _PROCESS_MEMORY_COUNTERS_EX()
+    counters.cb = sizeof(counters)
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wintypes.HANDLE, POINTER(_PROCESS_MEMORY_COUNTERS_EX), wintypes.DWORD
+    ]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    if not psapi.GetProcessMemoryInfo(process, byref(counters), counters.cb):
+        raise WinError(ctypes_util.get_last_error())
+    return counters.WorkingSetSize / 2**20, counters.PrivateUsage / 2**20
+
+
+def _trim_host_memory() -> str:
+    """Release free CRT heap pages and trim cold process pages every few blocks."""
+    gc.collect()
+    if os.name == "nt":
+        try:
+            before_ws, before_private = _process_memory_mb()
+            kernel32 = WinDLL("kernel32", use_last_error=True)
+            psapi = WinDLL("psapi", use_last_error=True)
+            process = kernel32.GetCurrentProcess()
+            heap_results = []
+            for runtime_name in ("ucrtbase", "msvcrt"):
+                try:
+                    runtime = CDLL(runtime_name)
+                    heapmin = runtime._heapmin
+                    heapmin.restype = c_int
+                    heap_results.append(f"{runtime_name}={heapmin()}")
+                except (AttributeError, OSError):
+                    heap_results.append(f"{runtime_name}=n/a")
+            kernel32.GetProcessHeap.restype = wintypes.HANDLE
+            kernel32.HeapCompact.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel32.HeapCompact.restype = c_size_t
+            compacted = kernel32.HeapCompact(kernel32.GetProcessHeap(), 0)
+            psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+            psapi.EmptyWorkingSet.restype = wintypes.BOOL
+            ws_ok = bool(psapi.EmptyWorkingSet(process))
+            gc.collect()
+            after_ws, after_private = _process_memory_mb()
+            return (
+                f"WS={before_ws:.0f}->{after_ws:.0f}MiB "
+                f"private={before_private:.0f}->{after_private:.0f}MiB "
+                f"heapcompact={compacted} working_set_api={ws_ok} "
+                f"crt[{','.join(heap_results)}]"
+            )
+        except Exception as exc:
+            return f"trim-error:{type(exc).__name__}:{exc}"
+    try:
+        libc_name = ctypes_util.find_library("c")
+        if libc_name:
+            libc = CDLL(libc_name)
+            if hasattr(libc, "malloc_trim"):
+                return f"malloc_trim={libc.malloc_trim(0)}"
+    except Exception as exc:
+        return f"trim-error:{type(exc).__name__}"
+    return "trim-unavailable"
 
 
 def _emit(callback, event: dict) -> None:
@@ -351,6 +436,14 @@ class H3Transformer:
             if self.cleanup_interval and (block_index + 1) % self.cleanup_interval == 0:
                 gc.collect()
                 torch.cuda.empty_cache()
+                trim_report = _trim_host_memory()
+                _emit(progress_callback, {
+                    "stage": "memory_trim",
+                    "block": block_index + 1,
+                    "blocks": NUM_BLOCKS,
+                    "report": trim_report,
+                    "cuda_mib": torch.cuda.memory_allocated() / 2**20,
+                })
 
             torch.cuda.synchronize()
             _emit(progress_callback, {
