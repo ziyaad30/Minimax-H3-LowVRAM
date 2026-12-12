@@ -40,3 +40,16 @@ These notes are persistent project constraints. Read them before changing, refac
 - Keep the engine standalone; do not introduce ComfyUI imports.
 - Do not write intermediate latent/debug `.pt` files.
 - Keep logs concise and useful: stage/block progress, elapsed time, RAM/VRAM measurements, and actionable failures. Avoid per-tile log spam.
+
+
+## 2026-12-12 — Proven reference VAE decoder ports added
+
+Ported the known-good standalone MiniMax-H3 decoder implementation from `ziyaad30/LowVRAM-MiniMax-H3` into this repository:
+- `studio/video_vae.py`: CPU-resident INT8 ConvRot video decoder, staging one transformer block at a time to CUDA; original temporal frame streaming and output normalization retained.
+- `studio/audio_vae.py`: original FP32 stereo BigVGAN decoder, decoding left/right channels sequentially on CPU.
+- `studio/h3_native/`: native VAE architecture, safetensors/INT8 loader, quantized linear, attention, normalization and RoPE helpers.
+- `studio/memory.py`: VAE memory snapshots.
+
+The image-conditioning encoder was intentionally not ported in this decoder-only step. No ComfyUI runtime imports are used. The `comfy-kitchen` package is retained only for its quantized tensor/layout primitives used by the INT8 checkpoint loader; see `requirements-vae.txt`. Third-party attribution and Apache-2.0 license text are included.
+
+Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoints and independently decodes deterministic zero latents at the production 512x288 / 121-frame geometry, checking video frame shape, stereo audio sample count, and finite outputs. This is a decoder/checkpoint smoke test, not yet a decode of sampler-produced latents or an end-to-end generation test. Run locally with `python tools/test_real_vae_decoders.py`.
