@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import gc
 import math
-import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,16 +16,13 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
-from management.settings import MODELS_DIR
+from management.settings import TURBO_LORA_PATH
 
 HIDDEN = 5376
 INNER = 7168
 FFN = 14336
 NUM_BLOCKS = 50
-DEFAULT_PATH = Path(os.getenv(
-    "H3_TURBO_LORA",
-    str(MODELS_DIR / "loras" / "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"),
-)).expanduser()
+DEFAULT_PATH = TURBO_LORA_PATH
 
 TARGETS = {
     "attn.qkv_proj": (HIDDEN, INNER * 3),
@@ -123,6 +119,8 @@ class H3ComfyTurboLoRA:
                     device=device, dtype=torch.float32
                 ).contiguous()
                 alpha = float(f.get_tensor(base + ".alpha").float().item())
+                if not bool(torch.isfinite(a).all()) or not bool(torch.isfinite(b).all()):
+                    raise FloatingPointError(f"Non-finite Turbo LoRA factors in {base}")
                 loaded[target] = (a, b, alpha / a.shape[0] * self.strength)
         return loaded
 
