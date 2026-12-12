@@ -1273,3 +1273,15 @@ The user's latest `REAL-EMBEDDINGS BLOCK-0 PASS` was generated before the QKV an
 ## 2026-12-12 — AdaLN modality ordering corrected against official forward
 
 The official MiniMax/Hugging Face Diffusers implementation calls the AdaLN projection, reshapes its output to `(-1, 6 * hidden_size)`, then chunks the last dimension into six parameters. Because the projection has 18 * hidden output rows, this establishes three consecutive modality rows, each carrying six parameters: video, text, audio. The pruned rank-8 projection retains the same output-row ordering. The block-0 test now reshapes each projection result to `[3, 6, hidden]` and selects `[modality, parameter]`. This supersedes the earlier incorrect parameter-major `[6, 3, hidden]` note. The user's previous PASS used the incorrect ordering and must not be treated as a valid block-0 numerical result. The test needs one rerun after this correction.
+
+## Proven reference components — preserve and reuse
+
+The user's working reference implementation is `https://github.com/ziyaad30/LowVRAM-MiniMax-H3`. Its video and audio VAEs are confirmed by the user to work flawlessly and are the reference implementations for this project. Before implementing VAE stages, inspect and adapt the relevant standalone code from that repository rather than replacing it with a new decoder or guessed implementation:
+
+- `engine/video_vae.py` and `engine/h3_native/vae.py`
+- `engine/audio_vae.py`
+- Reference generation integration: `engine/pipeline.py`
+
+The reference project's image resizing dependency is **Scalerack** (`scalerack>=0.3.1,<0.4.0` in its requirements). Preserve this dependency and inspect its actual resize API/behavior before implementing image sizing or first-frame conditioning. Do not substitute a generic Pillow resize or claim equivalent quality without validation.
+
+These are known-good reference components, not permission to import the reference repository as a runtime dependency. Keep this project standalone and adapt only the required implementation, with its licenses/notices respected. Validate VAE encode/decode and image-resize parity independently before integrating them into full generation.
