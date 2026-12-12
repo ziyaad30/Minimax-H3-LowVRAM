@@ -1210,3 +1210,17 @@ Added `studio/text_conditioning.py`:
 Added `tools/test_full_text_conditioning.py`: runs the proven Qwen3-VL/ClipProj encoder with unload-after-encode, then the actual GGUF conditioning bridge. This validates real prompt conditioning through both refiners when run locally, but does not yet compare outputs against an unquantized official checkpoint or prove full 50-block generation.
 
 Important target-specific precision choice: GTX 1650 is compute capability 7.5; the BF16 checkpoint values are expanded to FP32 for `condition_proj` and norms, while Q4_K projection outputs use FP16 for the supported CUDA execution path. Refiner residual activations are accumulated in FP32. Numerical comparison against the official BF16 reference remains a future validation task.
+
+
+## FL2VA latent row packing — implemented, pending local run
+
+Reference: VeOmni pinned to `1f557cba23191bba15b28728f3e201e96083b3fa`, files `minimax_h3_core/minimax_h3_dit.py` and `minimax_h3_core/packed_sequence.py`.
+
+- Video patchification is `[1,24,T,H,W] -> [T*(H/2)*(W/2),96]`, with channel/patch order `T,H/2,W/2,C,1,2,2`.
+- Audio packing is channel-major: `[channels,32,audio_t] -> [channels*audio_t,32]`.
+- Joint sequence layout is `[text | condition | audio | video]`.
+- RoPE metadata is three-axis (t,h,w), FP64 at construction; token tags are video=0, text=1, audio=2.
+- Input projections are applied per modality before scattering to packed row indices. Text passed here is already the output of GGUF condition_proj + both token refiners; do not apply them twice.
+- `studio/packing.py` currently supports T2VA assembly (no keyframe condition rows). FL2VA keyframe position metadata is represented by the builder, but actual keyframe latent insertion remains a separate next step.
+- Synthetic geometry test uses latent shape (32,18,32), audio_t=202, and 17 text tokens. These are test shapes, not proof that the video VAE maps 121 source frames to exactly 32 latent frames. The 121-frame VAE temporal compatibility must be verified against the actual video VAE before end-to-end generation.
+- This is input-row/metadata validation only; no DiT block or denoising step is claimed.
