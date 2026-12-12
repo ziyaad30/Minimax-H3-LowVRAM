@@ -556,3 +556,10 @@ Resident host FP32 projections=1.436 GiB
 The 4096-token mixed-modality real-weight block-0 test completed in 3.9 seconds total. Peak CUDA allocation was 1417.5 MiB; active-block FP32 host projections remained 1.436 GiB. The run passed output validation. This remains an isolated block test with deterministic synthetic packed inputs.
 
 Peak VRAM has risen substantially from 715.2 MiB at 2048 tokens to 1417.5 MiB at 4096. Because the target GPU has 4 GiB VRAM, do not jump directly to 8192 tokens. Next use 5120 tokens as a cautious intermediate scaling point.
+
+
+### Next block-0 test — 5120-token mixed-modality sequence
+
+The temporary reference test is configured for 5120 packed tokens, with video/text/audio modality tags cycling and a 160-column synthetic spatial position grid. All real block-0 weights and the same Q4_K-to-FP32 cache and attention path are retained.
+
+This is deliberately a smaller increment after the 4096-token run reached 1417.5 MiB peak CUDA allocation. Run `tools/test_block0_reference.py` in PyCharm and watch GPU memory and system RAM. Stop if VRAM approaches the 4 GiB device limit or Windows begins paging heavily. Do not change the sequence length or substitute a different attention path during the run.
