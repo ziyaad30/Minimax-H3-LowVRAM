@@ -130,6 +130,29 @@ def main() -> None:
 
     official_comparison = compare_official_index({t["name"] for t in all_tensors})
 
+    tensor_by_name = {item["name"]: item for item in all_tensors}
+    block_rank8 = {
+        block_id: tensor_by_name.get(f"blocks.{block_id}.adaln_proj.linear.weight", {}).get("shape_gguf_order")
+        for block_id in range(50)
+    }
+    table_shape = tensor_by_name.get("adaln_t_table", {}).get("shape_gguf_order")
+    final_shape = tensor_by_name.get("final_layer.adaln_proj.linear.weight", {}).get("shape_gguf_order")
+    block_rank8_ok = all(shape == [8, 96768] for shape in block_rank8.values())
+    adaln_audit = {
+        "table_shape_gguf_order": table_shape,
+        "expected_logical_table_shape": [1025, 8],
+        "block_projection_count": len(block_rank8),
+        "block_projection_rank8_valid": block_rank8_ok,
+        "invalid_block_projection_ids": [i for i, shape in block_rank8.items() if shape != [8, 96768]],
+        "final_projection_weight_shape_gguf_order": final_shape,
+        "expected_logical_final_projection_shape": [10752, 8],
+        "final_projection_rank8_valid": final_shape == [8, 10752],
+        "status": "rank8_pruned_layout" if (
+            table_shape == [8, 1025] and block_rank8_ok and final_shape == [8, 10752]
+        ) else "shape_unverified",
+        "note": "GGUF dimensions are reversed relative to logical PyTorch shapes.",
+    }
+
     report = {
         "file": args.gguf.name,
         "file_bytes": args.gguf.stat().st_size,
@@ -140,17 +163,7 @@ def main() -> None:
         "block_families": family_reports,
         "all_tensors": all_tensors,
         "official_index_comparison": official_comparison,
-        "adaln_format_audit": {
-            "table_shape_gguf_order": next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "adaln_t_table"), None),
-            "block_projection_weight_shape_gguf_order": next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "blocks.0.adaln_proj.linear.weight"), None),
-            "expected_logical_table_shape": [1025, 8],
-            "expected_logical_projection_shape": [96768, 8],
-            "status": "rank8_pruned_layout" if (
-                next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "adaln_t_table"), None) == [8, 1025]
-                and next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "blocks.0.adaln_proj.linear.weight"), None) == [8, 96768]
-            ) else "shape_unverified",
-            "note": "GGUF dimensions are reversed relative to logical PyTorch shapes.",
-        },
+        "adaln_format_audit": adaln_audit,
     }
     report_path = args.report or Path("reports") / f"{args.gguf.stem}_audit.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
