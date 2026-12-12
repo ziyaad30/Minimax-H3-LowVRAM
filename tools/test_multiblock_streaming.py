@@ -27,6 +27,7 @@ SEQUENCE_LENGTH = 4096
 ROW_CHUNK = 512
 DECODE_WORKERS = 1
 MAX_PENDING = DECODE_WORKERS
+TRIM_EVERY_BLOCKS = 4
 HIDDEN_SIZE = 5376
 ATTENTION_HEADS = 56
 HEAD_DIM = 128
@@ -254,16 +255,11 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
     checksum = float(next_hidden.double().sum().item())
     log(f"block {block_id}: PASS | checksum={checksum:.3f} | cuda_peak={torch.cuda.max_memory_allocated()/1024**2:.0f} MB | {memory_snapshot()}")
 
-    # Release this block's large host FP32 cache before decoding the next one.
+    # Release block-local Python references. Windows working-set trimming is
+    # deliberately performed by the outer loop every TRIM_EVERY_BLOCKS blocks.
     del weights, norm1, norm2, q_norm, k_norm, modulation
     del shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp
     gc.collect()
-    try:
-        process = ctypes.windll.kernel32.GetCurrentProcess()
-        ctypes.windll.kernel32.SetProcessWorkingSetSize(process, -1, -1)
-        ctypes.windll.psapi.EmptyWorkingSet(process)
-    except Exception:
-        pass
     log(f"block {block_id}: released temporaries | {memory_snapshot()}")
 
     return next_hidden
@@ -304,8 +300,33 @@ def main() -> None:
 
     log(f"Starting sequential stream | {memory_snapshot()}")
     for index, block_id in enumerate(BLOCK_IDS, 1):
-
         hidden = execute_block(block_id, tensor_map, hidden, cos, sin, adaln_table, adaln_indices)
+        if index % TRIM_EVERY_BLOCKS == 0 or index == len(BLOCK_IDS):
+            gc.collect()
+            trim_ok = False
+            trim_error = None
+            try:
+                from ctypes import wintypes
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                psapi = ctypes.WinDLL("psapi", use_last_error=True)
+                kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+                kernel32.SetProcessWorkingSetSize.argtypes = [
+                    wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t
+                ]
+                kernel32.SetProcessWorkingSetSize.restype = wintypes.BOOL
+                psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+                psapi.EmptyWorkingSet.restype = wintypes.BOOL
+                process = kernel32.GetCurrentProcess()
+                set_ok = kernel32.SetProcessWorkingSetSize(process, ctypes.c_size_t(-1).value,
+                                                            ctypes.c_size_t(-1).value)
+                empty_ok = psapi.EmptyWorkingSet(process)
+                trim_ok = bool(set_ok and empty_ok)
+                if not trim_ok:
+                    trim_error = ctypes.get_last_error()
+            except Exception as exc:
+                trim_error = type(exc).__name__
+            log(f"TRIM after block {block_id} | every={TRIM_EVERY_BLOCKS} | "
+                f"trim_ok={trim_ok} error={trim_error} | {memory_snapshot()}")
     torch.cuda.synchronize()
     checksum = float(hidden.double().sum().item())
     log(f"STREAM PASS | blocks={BLOCK_IDS} | seq={seq} | output={tuple(hidden.shape)} | checksum={checksum:.3f} | peak_cuda={torch.cuda.max_memory_allocated()/1024**2:.0f}MB | {memory_snapshot()}")
