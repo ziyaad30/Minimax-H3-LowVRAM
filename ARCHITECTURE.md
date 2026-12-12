@@ -1311,3 +1311,20 @@ Current tests:
 - `tools/test_real_50_block_stream.py`: production `H3Transformer` plus real final heads, with synthetic latents.
 
 The remaining critical integration is the real denoising callback: pack current video/audio latents, assemble joint embeddings, run `H3Transformer`, apply `H3OutputHeads`, then unpatchify/unpack predictions before returning them to `JointFlowSampler`. After that, decode with the proven reference video/audio VAEs and mux the synchronized output. Do not rewrite those VAEs.
+
+
+## Central configuration
+
+All model and runtime paths are centralized in `management/settings.py`. Do not hardcode model locations in tests, engine modules, or the eventual app.
+
+Configured paths:
+- `DIFFUSION_MODEL_PATH`: pruned Q4_K FL2VA GGUF.
+- `TEXT_ENCODER_PATH`: Qwen3-VL GGUF.
+- `CLIP_PROJECTION_PATH`: ClipProj safetensors.
+- `VIDEO_VAE_PATH`: `minimax_h3_lightvae_lite_vae_int8_convrot.safetensors`.
+- `AUDIO_VAE_PATH`: `minimax_h3_audio_vae_fp32.safetensors`.
+- `OUTPUT_DIR`: generated media destination.
+
+The video/audio VAE filenames above are taken from the working reference repository's `management/settings.py`. Every path can be overridden through its corresponding `H3_...` environment variable. The model root can be changed once with `H3_MODELS_DIR`.
+
+The same settings module owns generation defaults (512×288, 24 FPS, 121 frames, 8 recommended steps, RES Multistep default), valid step range (1–20), scheduler choices (RES Multistep/Euler), flow shifts, and measured streaming tile defaults. These are defaults, not fixed generation restrictions. Per-generation values remain overrideable.
