@@ -640,3 +640,16 @@ Resident host FP32 projections=1.436 GiB
 The 7680-token mixed-modality real-weight block-0 test completed in 7.4 seconds total. Peak CUDA allocation was 2648.1 MiB; active-block FP32 host projections remained 1.436 GiB. Output validation passed. This is still isolated block-0 execution with deterministic synthetic inputs, not full-model inference.
 
 Next target: 8192 tokens. This is a larger step (+512) to characterize a common sequence-size boundary. Monitor total device memory and stop if it approaches 3.5 GiB; PyTorch peak allocation alone does not include all display/driver allocations.
+
+### Block-0 sequence scaling — 8192 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=917
+H3 block-0 real-weight execution: PASS | seq=8192 | modalities=video,text,audio | output=(8192, 5376) | checksum=-14961771.800070 | peak_vram_mb=2822.2
+Resident host FP32 projections=1.436 GiB
+```
+
+The 8192-token mixed-modality real-weight block-0 test completed in 6.3 seconds total. Peak PyTorch CUDA allocation was 2822.2 MiB; the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This is still an isolated block-0 test with deterministic synthetic inputs, not full-model inference.
+
+Compared with 7680 tokens, peak CUDA allocation increased by 174.1 MiB for 512 additional tokens. The next test is a modest 8704-token increment. The estimated memory trend suggests this should remain below the previous 3.5 GiB stop threshold, but actual total device use must be monitored. Stop if total GPU use approaches 3.5 GiB; PyTorch's peak allocation does not include every driver/display allocation.
