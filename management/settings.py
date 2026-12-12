@@ -85,8 +85,8 @@ TRANSFORMER_CLEANUP_INTERVAL = 4
 OUTPUT_HEAD_ROW_TILE = 8
 # Experimental host-side AdaLN cache is opt-in until real-generation speed is demonstrated.
 ADALN_CACHE_MAX_MIB = max(0, int(os.getenv("H3_ADALN_CACHE_MIB", "0")))
-# Experimental fused FP32 RMSNorm + AdaLN kernel; keep disabled until GPU parity/speed tests pass.
-FUSED_RMSNORM_ADALN = os.getenv("H3_FUSED_RMSNORM_ADALN", "0").strip().lower() in ("1", "true", "yes", "on")
+# Fused FP32 RMSNorm + AdaLN Triton kernel. Set False to use the PyTorch fallback.
+FUSED_RMSNORM_ADALN = True
 
 
 def validate_steps(steps: int) -> int:
