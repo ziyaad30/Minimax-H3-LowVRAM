@@ -52,4 +52,10 @@ Ported the known-good standalone MiniMax-H3 decoder implementation from `ziyaad3
 
 The image-conditioning encoder was intentionally not ported in this decoder-only step. No ComfyUI runtime imports are used. The `comfy-kitchen` package is retained only for its quantized tensor/layout primitives used by the INT8 checkpoint loader; see `requirements-vae.txt`. Third-party attribution and Apache-2.0 license text are included.
 
-Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoints and independently decodes deterministic zero latents at the production 512x288 / 121-frame geometry, checking video frame shape, stereo audio sample count, and finite outputs. This is a decoder/checkpoint smoke test, not yet a decode of sampler-produced latents or an end-to-end generation test. Run locally with `python tools/test_real_vae_decoders.py`.
+Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoints and independently decodes deterministic zero latents at the production 512x288 / 124-frame geometry, checking video frame shape, stereo audio sample count, and finite outputs. This is a decoder/checkpoint smoke test, not yet a decode of sampler-produced latents or an end-to-end generation test. Run locally with `python tools/test_real_vae_decoders.py`.
+
+
+## 2026-12-12 — Default video duration aligned to VAE temporal ladder
+
+- The default output is 512x288 at 24 FPS for 124 frames. The video VAE temporal plan cannot emit exactly 121 frames; 124 is the next supported frame count above that request.
+- VAE smoke-test latent time is derived from `TemporalPlan.of_frames(DEFAULT_FRAMES)` rather than duplicating the codec's temporal arithmetic. Audio latent length continues to derive from the configured frame count and FPS.
