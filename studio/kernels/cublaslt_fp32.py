@@ -47,14 +47,16 @@ def _initialize_msvc_environment() -> None:
         if not vcvars.is_file():
             continue
         attempted.append(str(vcvars))
-        # /s requires the command string's outer quotes; without them cmd.exe
-        # can split the batch-file path and silently leave PATH unchanged.
-        command = f'call "{vcvars}" >nul 2>&1 && where cl.exe && set'
+        # cmd.exe /s /c needs the complete command wrapped in outer quotes.
+        # Keep vcvars output visible to Python so the resulting environment can
+        # be imported and validated in this process.
+        command = f'"call "{vcvars}" && set"'
         result = subprocess.run(
-            ["cmd.exe", "/d", "/c", command],
+            ["cmd.exe", "/d", "/s", "/c", command],
             capture_output=True, text=True, errors="replace", check=False,
         )
         if result.returncode != 0:
+            diagnostics = result.stderr.strip() or result.stdout.strip()
             continue
 
         imported = {}
