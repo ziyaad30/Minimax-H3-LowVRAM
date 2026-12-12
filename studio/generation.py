@@ -192,12 +192,10 @@ def generate_video(request: dict, cancel: threading.Event,
     torch.cuda.reset_peak_memory_stats()
 
     total_blocks = cfg["steps"] * 50
-    accumulated_forward_seconds = 0.0
-    current_progress_step = 0
-    current_step_elapsed = 0.0
+    accumulated_block_seconds = 0.0
 
     def model_progress(event: dict):
-        nonlocal accumulated_forward_seconds, current_progress_step, current_step_elapsed
+        nonlocal accumulated_block_seconds
         if cancel.is_set():
             return False
         stage = event.get("stage")
@@ -213,17 +211,11 @@ def generate_video(request: dict, cancel: threading.Event,
         elif stage == "transformer_block":
             block = int(event.get("block", 0))
             step = int(event.get("step", 1))
-            if step > current_progress_step:
-                if current_progress_step and current_step_elapsed > 0:
-                    accumulated_forward_seconds += current_step_elapsed
-                current_progress_step = step
-                current_step_elapsed = 0.0
-            current_step_elapsed = max(
-                current_step_elapsed, float(event.get("total_elapsed_s") or 0.0)
-            )
             completed = min(total_blocks, (step - 1) * 50 + block)
-            elapsed_blocks = accumulated_forward_seconds + current_step_elapsed
-            average_block_seconds = elapsed_blocks / max(1, completed)
+            # ETA is derived only from completed transformer-block timings.
+            # Do not use forward setup time or any VAE/audio/video post-processing.
+            accumulated_block_seconds += max(0.0, float(event.get("elapsed_s") or 0.0))
+            average_block_seconds = accumulated_block_seconds / max(1, completed)
             eta_seconds = max(0.0, (total_blocks - completed) * average_block_seconds)
             report("transformer",
                    f"Step {step}/{cfg['steps']} · transformer block {block}/50",
