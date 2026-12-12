@@ -714,3 +714,18 @@ User-run result: PASS for blocks 0, 1, 2, and 3 in sequence. The same CUDA hidde
 Conclusion: repeated block-cache release is working across four sequential blocks; no progressive per-block host-cache accumulation was observed. However, the 14.2 GiB peak is too close to the 15.9 GiB physical limit. Do not increase the block count or sequence length at the current eight-worker decode setting.
 
 Next adjustment: reduce decode workers and bounded pending tiles from eight to four. Earlier whole-checkpoint measurements showed four workers were only modestly slower than eight, while reducing concurrent decode working memory. Retest the same four blocks and 4096-token sequence; compare peak system RAM before considering a longer stream.
+
+## Four-block streaming retest: four decode workers
+
+User reran blocks 0–3 at 4096 tokens with decode workers reduced from eight to four.
+
+- PASS: all four sequential blocks produced finite [4096, 5376] outputs.
+- Decode times: 1038, 1062, 1023, and 1024 ms.
+- CUDA peak remained 1498.1 MB.
+- System RAM began at 11.5 GiB, peaked at 14.1 GiB, and returned to 12.5 GiB after final cleanup.
+- Per-block cache release remained effective; RAM returned to 12.1–12.5 GiB between blocks.
+- Total elapsed time: 16.1 seconds.
+
+Compared with the eight-worker run, peak system RAM improved only slightly (14.2 -> 14.1 GiB), while decode latency remained similar. Four workers are therefore not enough to materially change peak memory. Do not scale block count yet.
+
+Next controlled test: reduce decode workers to two, keeping the same four blocks and 4096-token sequence. This isolates whether the concurrent tile-decode working set materially contributes to peak RAM. Continue stopping at approximately 14 GiB system RAM.
