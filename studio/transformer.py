@@ -186,7 +186,7 @@ def _rms_norm_with_adaln(
         raise RuntimeError(
             "H3_FUSED_RMSNORM_ADALN is enabled, but Triton is unavailable."
         )
-    return _fused_rmsnorm_adaln(x.contiguous(), weight.contiguous(), scale.contiguous(), shift.contiguous())
+    return _fused_rmsnorm_adaln(x.contiguous(), weight.contiguous(), scale, shift)
 
 
 def _make_rope(position_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
