@@ -1095,3 +1095,26 @@ Measured: elapsed 4.546s; peak CUDA allocation 1,925.8 MB; QKV decode 0.78s; att
 This is a single integrated transformer block with synthetic hidden states and illustrative text length. It does not validate the two token-refiner blocks, real Qwen3-VL embeddings, 50-block denoising, final heads, sampler trajectory, VAE, or generated media. It does not establish end-to-end VRAM feasibility.
 
 Next gate: integrate the full 50-block streaming pass at sequence 5,268 using synthetic hidden states but real weights, real AdaLN, modality timestep routing and partial RoPE. Keep one block's Q4_K row tiles streamed from GGUF, trim host memory at the already-validated cadence, and do not retain all block weights. Measure peak VRAM, system RAM, per-block progress, elapsed time and finite output. Do not increase resolution or start VAE/media work until this passes.
+
+
+## Inference memory lifecycle requirement — user-specified
+
+The eventual inference application must run heavyweight model stages sequentially and explicitly unload each stage before loading the next, releasing its host RAM and device allocations:
+- Text-to-audio/video (T2VA): text encoder encode -> close/unload text encoder and release RAM -> transformer denoising -> close/unload transformer and release RAM -> VAE decode.
+- First-frame-conditioned FL2VA (future scope only): image VAE encode -> close/unload image VAE and release RAM -> text encoder encode -> close/unload text encoder and release RAM -> transformer denoising -> close/unload transformer and release RAM -> VAE decode.
+- First-frame conditioning is not part of the current implementation or tests. The ordering above is a required future architecture constraint, not permission to start I2V work now.
+- Do not keep the text encoder, transformer, and VAE resident together. Implement explicit stage ownership, teardown, garbage collection and allocator cleanup at stage boundaries, while preserving only the conditioning/latent tensors required by the next stage.
+
+## Integrated 50-block FL2VA streaming test added
+
+Added temporary PyCharm test `tools/test_integrated_50_blocks.py` on main. It extends the passing integrated block-0 test across all 50 transformer blocks while keeping the target fixed at 512x288, 121 frames and 5,268 packed rows (256 illustrative text + 404 stereo audio + 4,608 video).
+
+The test:
+- Uses real Q4_K weights for each block's QKV, attention-output, MLP-FC1 and MLP-FC2 projections, decoded on demand in 512-row tiles; it does not expand or cache all 50 blocks in FP32.
+- Uses each block's real BF16 norm and Q/K norm vectors and its real rank-8 AdaLN weight/bias with the shared GGUF `adaln_t_table`.
+- Uses the released no-keyframe packed modality order and separate video/text versus audio timestep values from a representative interior iteration of the shifted 4-step video/audio schedules.
+- Applies the 3-axis partial RoPE to Q/K, chunked SDPA with query chunk 128, attention output projection, gated residual and gated FFN.
+- Carries the hidden state through blocks 0–49; releases block-local weights/activations after each block and asks Windows to trim mapped pages every four blocks.
+- Emits progress during projection tiles and attention chunks, per-block finite/range/checksum diagnostics, CUDA peak, Windows system/process memory and elapsed time.
+
+The input hidden state remains synthetic, and text length remains an illustrative 256 rows. This is a transformer-stack streaming feasibility/integration test, not denoising or media generation. It does not run token-refiner blocks, Qwen3-VL, scheduler iteration over multiple denoising steps, final heads, or either VAE. Run in PyCharm: `tools/test_integrated_50_blocks.py`. Keep the target at 512x288; do not raise resolution until this test passes and its memory/runtime are reviewed.
