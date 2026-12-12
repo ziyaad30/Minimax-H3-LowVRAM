@@ -12,6 +12,10 @@ from pathlib import Path
 from gguf import GGUFReader
 
 
+DEFAULT_GGUF = Path(
+    r"C:\Users\User\PycharmProjects\pythonProject\models\diffusion_models\minimax_h3_fl2va_pruned-Q4_K.gguf"
+)
+
 PATTERNS = re.compile(
     r"(blocks?\.0\.|layers?\.0\.|adaln|time_embed|qkv|to_[qkv]|rope|"
     r"patch|audio|video|final_layer|output)",
@@ -25,7 +29,13 @@ def enum_name(value: object) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("gguf", type=Path, help="Path to the FL2VA GGUF file")
+    parser.add_argument(
+        "gguf",
+        type=Path,
+        nargs="?",
+        default=DEFAULT_GGUF,
+        help="Path to the FL2VA GGUF file (defaults to the configured local model)",
+    )
     parser.add_argument("--max-tensors", type=int, default=80)
     args = parser.parse_args()
 
