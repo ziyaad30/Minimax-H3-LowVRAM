@@ -64,7 +64,7 @@ class GenerationManager:
             self.state = {
                 "state": "running", "message": "Starting local generation",
                 "percent": 0, "elapsed": 0, "result": None, "error": None,
-                "step": 0, "steps": request.get("steps", 8),
+                "step": 1, "steps": request.get("steps", 8),
             }
             self.worker = threading.Thread(
                 target=self._run, args=(dict(request),), daemon=True,
