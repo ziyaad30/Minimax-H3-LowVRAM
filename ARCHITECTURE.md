@@ -542,3 +542,17 @@ Next scaling target: 4096 tokens. This is a more substantial attention-memory te
 The temporary reference test is configured for 4096 packed tokens, with video/text/audio modality tags cycling and a 128-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache and execution sequence.
 
 Run `tools/test_block0_reference.py` in PyCharm. Monitor CUDA VRAM and system RAM closely. Stop if the run approaches the machine's memory limits; report the final phase and error if it does not complete. Do not reduce the sequence length or substitute a different attention path during the test.
+
+
+### Block-0 sequence scaling — 4096 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=933
+H3 block-0 real-weight execution: PASS | seq=4096 | modalities=video,text,audio | output=(4096, 5376) | checksum=-7708977.779591 | peak_vram_mb=1417.5
+Resident host FP32 projections=1.436 GiB
+```
+
+The 4096-token mixed-modality real-weight block-0 test completed in 3.9 seconds total. Peak CUDA allocation was 1417.5 MiB; active-block FP32 host projections remained 1.436 GiB. The run passed output validation. This remains an isolated block test with deterministic synthetic packed inputs.
+
+Peak VRAM has risen substantially from 715.2 MiB at 2048 tokens to 1417.5 MiB at 4096. Because the target GPU has 4 GiB VRAM, do not jump directly to 8192 tokens. Next use 5120 tokens as a cautious intermediate scaling point.
