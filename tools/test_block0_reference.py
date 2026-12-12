@@ -122,8 +122,9 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
     passthrough = x[..., rotary_dim:]
     first, second = rotary.chunk(2, dim=-1)
     rotated = torch.cat((-second, first), dim=-1)
-    cos = cos.to(x.dtype)[None, :, None, :]
-    sin = sin.to(x.dtype)[None, :, None, :]
+    # This test uses [sequence, heads, head_dim] without a batch axis.
+    cos = cos.to(x.dtype)[:, None, :]
+    sin = sin.to(x.dtype)[:, None, :]
     return torch.cat((rotary * cos + rotated * sin, passthrough), dim=-1)
 
 
