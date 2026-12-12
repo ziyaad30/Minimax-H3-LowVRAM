@@ -666,3 +666,19 @@ Resident host FP32 projections=1.436 GiB
 The 8704-token mixed-modality real-weight block-0 test completed in 7.3 seconds total. Peak PyTorch CUDA allocation was 2997.8 MiB; the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This remains an isolated block-0 test with deterministic synthetic inputs, not full-model inference.
 
 **Important system-RAM observation:** during this run, Windows system memory reached approximately 14/15.9 GiB. This is close to the physical limit and creates paging/desktop-stability risk even though the test completed. Do not increase sequence length further. Treat 8704 as a stress-test ceiling, not a recommended operating sequence length. For future tests, prioritize bounded host working sets and multi-block streaming/cache correctness rather than larger synthetic sequences. Any multi-block test must load/decode one block at a time, release its FP32 host weights at a safe block boundary, and preserve the live hidden-state tensor on CUDA. Measure system RAM throughout, not just the final resident cache size.
+
+## Next validation: sequential multi-block host-cache streaming
+
+The 8704-token single-block stress test passed but drove Windows system RAM to approximately 14/15.9 GiB. Do not increase sequence length further. The next engineering gate is sequential execution across two real-weight blocks at a reduced 4096-token sequence.
+
+Temporary test: `tools/test_multiblock_streaming.py`.
+
+Design:
+- Uses blocks 0 and 1 from the same audited GGUF.
+- Keeps one synthetic mixed-modality hidden-state tensor on CUDA between blocks.
+- Decodes only the current block's four Q4_K projection matrices into a bounded 1.436 GiB FP32 host cache.
+- Executes the block's attention and gated FFN, then releases that block's host projections and requests Windows working-set trimming before decoding the next block.
+- Reuses the shared rank-8 AdaLN table and RoPE tensors; loads each block's own norms and rank-8 AdaLN projection.
+- Logs elapsed time, per-block decode time, CUDA peak, and Windows system RAM after each phase.
+
+Success means both blocks execute sequentially with finite correctly shaped outputs and without retaining both blocks' FP32 projection caches at once. This remains a synthetic-input engineering test, not a full-model correctness or generation test. The initial sequence is intentionally 4096 to reduce memory pressure. Monitor Windows RAM and total GPU use; stop if system RAM approaches 14 GiB or total GPU use approaches 3.5 GiB.
