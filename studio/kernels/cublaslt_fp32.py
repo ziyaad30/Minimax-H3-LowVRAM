@@ -49,9 +49,9 @@ def _initialize_msvc_environment() -> None:
         attempted.append(str(vcvars))
         # /s requires the command string's outer quotes; without them cmd.exe
         # can split the batch-file path and silently leave PATH unchanged.
-        command = f'"call "{vcvars}" >nul && set"'
+        command = f'call "{vcvars}" >nul 2>&1 && where cl.exe && set'
         result = subprocess.run(
-            ["cmd.exe", "/d", "/s", "/c", command],
+            ["cmd.exe", "/d", "/c", command],
             capture_output=True, text=True, errors="replace", check=False,
         )
         if result.returncode != 0:
