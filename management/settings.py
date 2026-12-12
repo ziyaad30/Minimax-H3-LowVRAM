@@ -85,6 +85,8 @@ TRANSFORMER_CLEANUP_INTERVAL = 4
 OUTPUT_HEAD_ROW_TILE = 8
 # Experimental host-side AdaLN cache is opt-in until real-generation speed is demonstrated.
 ADALN_CACHE_MAX_MIB = max(0, int(os.getenv("H3_ADALN_CACHE_MIB", "0")))
+# Experimental fused FP32 RMSNorm + AdaLN kernel; keep disabled until GPU parity/speed tests pass.
+FUSED_RMSNORM_ADALN = os.getenv("H3_FUSED_RMSNORM_ADALN", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def validate_steps(steps: int) -> int:
@@ -133,5 +135,6 @@ __all__ = [
     "AUDIO_FLOW_SHIFT", "AUDIO_SAMPLE_RATE", "AUDIO_LATENT_RATE",
     "TRANSFORMER_ROW_TILE", "ATTENTION_QUERY_TILE",
     "TRANSFORMER_CLEANUP_INTERVAL", "OUTPUT_HEAD_ROW_TILE", "ADALN_CACHE_MAX_MIB",
+    "FUSED_RMSNORM_ADALN",
     "validate_steps", "validate_sampler", "validate_model_paths",
 ]
