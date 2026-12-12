@@ -771,3 +771,7 @@ User-run result: PASS for blocks 0–7, sequentially, using one live CUDA hidden
 Memory is trending upward by roughly 0.2 GiB per block in this run. Since the eight-block endpoint is already 13.5 GiB on a 15.9 GiB system, do not extend to 16 or 50 blocks at this sequence length. The mapped GGUF pages and/or process working set are accumulating despite releasing each block's Python references. Next investigate mapping/page-cache residency and measure process working set separately from system RAM before increasing the stream length.
 
 The temporary test's console output is now intentionally compact: one PASS line per block plus a final summary. It retains visible per-block progress, checksums, elapsed time, CUDA peak, and system RAM.
+
+## Eight-block RAM diagnostic is next
+
+The eight-block tile-on-demand run passed in 25.1 seconds, but system RAM climbed from 11.5 to 13.5 GiB. Before extending beyond eight blocks, the next run instruments Windows process memory separately: system-wide physical RAM, this Python process working set (resident pages), and process private commit. After each block, it explicitly requests a working-set trim and EmptyWorkingSet, then logs the measurements. This distinguishes resident mapped GGUF pages from private allocations that are not being released. Keep the same eight blocks, 4096-token sequence, and tile-on-demand decode; do not increase the workload until the RAM trend is understood.
