@@ -237,6 +237,7 @@ def _project_q4k(
     in_features: int,
     name: str,
     row_tile: int,
+    use_cublaslt: bool = False,
 ) -> torch.Tensor:
     if x.ndim != 2 or x.shape[1] != in_features or in_features % 256:
         raise ValueError(f"{name}: invalid activation shape {tuple(x.shape)}")
@@ -250,11 +251,16 @@ def _project_q4k(
 
     output = torch.empty((x.shape[0], out_features), device="cuda", dtype=torch.float32)
     activation = x.float()
+    cublaslt_linear = None
+    if use_cublaslt:
+        from studio.kernels.cublaslt_fp32 import linear as cublaslt_linear
     for row0 in range(0, out_features, row_tile):
         row1 = min(row0 + row_tile, out_features)
         b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
         weight = _decode_q4k_cuda(raw[b0:b1], row1 - row0, in_features)
-        output[:, row0:row1].copy_(F.linear(activation, weight))
+        projected = cublaslt_linear(activation, weight) if cublaslt_linear else F.linear(activation, weight)
+        output[:, row0:row1].copy_(projected)
+        del projected
         del weight
     if not bool(torch.isfinite(output).all()):
         raise FloatingPointError(f"{name} produced NaN/Inf")
@@ -334,6 +340,7 @@ class H3Transformer:
         row_tile: int = DEFAULT_ROW_TILE,
         query_tile: int = DEFAULT_QUERY_TILE,
         cleanup_interval: int = TRANSFORMER_CLEANUP_INTERVAL,
+        cublaslt_projections: bool = False,
     ) -> None:
         if not torch.cuda.is_available():
             raise RuntimeError("H3Transformer requires CUDA")
@@ -343,6 +350,7 @@ class H3Transformer:
         self.row_tile = int(row_tile)
         self.query_tile = int(query_tile)
         self.cleanup_interval = int(cleanup_interval)
+        self.cublaslt_projections = bool(cublaslt_projections)
         if self.row_tile < 1 or self.query_tile < 1 or self.cleanup_interval < 0:
             raise ValueError("Tile sizes must be positive and cleanup_interval non-negative")
 
@@ -428,7 +436,7 @@ class H3Transformer:
             attn_input = normalized * (1.0 + scale_a) + shift_a
             qkv = _project_q4k(
                 attn_input, raw["attn.qkv_proj.weight"], 3 * INNER, HIDDEN,
-                "QKV", self.row_tile,
+                "QKV", self.row_tile, use_cublaslt=self.cublaslt_projections,
             )
             del normalized, attn_input
             q_raw, k_raw, v_raw = qkv.chunk(3, dim=-1)
@@ -442,7 +450,7 @@ class H3Transformer:
             del q, k, v
             attn_out = _project_q4k(
                 attended, raw["attn.out_proj.weight"], HIDDEN, INNER,
-                "attention output", self.row_tile,
+                "attention output", self.row_tile, use_cublaslt=self.cublaslt_projections,
             )
             del attended
             x = x + gate_a * attn_out
@@ -453,7 +461,7 @@ class H3Transformer:
             del normalized
             fc1 = _project_q4k(
                 mlp_input, raw["mlp.fc1.weight"], 2 * FFN, HIDDEN,
-                "MLP-FC1", self.row_tile,
+                "MLP-FC1", self.row_tile, use_cublaslt=self.cublaslt_projections,
             )
             del mlp_input
             gate, value = fc1.chunk(2, dim=-1)
