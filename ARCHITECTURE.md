@@ -1118,3 +1118,16 @@ The test:
 - Emits progress during projection tiles and attention chunks, per-block finite/range/checksum diagnostics, CUDA peak, Windows system/process memory and elapsed time.
 
 The input hidden state remains synthetic, and text length remains an illustrative 256 rows. This is a transformer-stack streaming feasibility/integration test, not denoising or media generation. It does not run token-refiner blocks, Qwen3-VL, scheduler iteration over multiple denoising steps, final heads, or either VAE. Run in PyCharm: `tools/test_integrated_50_blocks.py`. Keep the target at 512x288; do not raise resolution until this test passes and its memory/runtime are reviewed.
+
+
+## Integrated 50-block run — numerical stability failure (not a memory failure)
+
+The first full-stack synthetic-hidden-state run reached block 47 and failed the finite-value check in block 48. The measured host/device memory remained within the target machine's limits:
+- System RAM at the failure window: approximately 11.8–12.6 / 15.9 GiB before the scheduled trim; trim returned system use to 11.8 GiB.
+- CUDA peak reported through the late blocks: approximately 2,030 MB.
+- No CUDA out-of-memory or host allocation failure occurred.
+- Late-block hidden-state magnitudes were already growing: block 45 mean absolute value 1,765 (max 107,060); block 46 mean 2,121 (max 101,950); block 47 mean 2,893 (max 146,640). Block 48 produced a non-finite or invalid hidden state.
+
+Interpretation: this is a numerical/activation-stability failure in the synthetic stack test, not evidence that the target sequence exceeds VRAM/RAM. Because the initial hidden state is random synthetic data and does not come from the real video/audio patch projections, text encoder and token refiner, the failure does not establish that real H3 inference will diverge. It does mean the 50-block integration test has NOT passed and no end-to-end feasibility claim is justified.
+
+The test now emits stage-level diagnostics for attention branch output/gate, post-attention residual, gated FFN activation/output/gate, and post-FFN residual. It stops at the first non-finite stage and reports mean/max absolute values when magnitudes become large. Use this to locate the first unstable operation before changing arithmetic, adding clamps, changing precision, or relaxing checks. Preserve the exact 512x288 / 121-frame target.
