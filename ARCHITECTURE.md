@@ -1136,3 +1136,18 @@ The test now emits stage-level diagnostics for attention branch output/gate, pos
 ### Diagnostic console output adjustment
 
 The integrated 50-block test now runs in quiet mode: streamed Q4_K projection tile messages and per-chunk SDPA progress are suppressed. It prints one compact summary per completed block with block duration, activation magnitude, peak CUDA allocation and host/process memory. Stage-level diagnostics are emitted only when a tensor becomes non-finite or its maximum absolute value exceeds 10,000. Periodic memory trims remain enabled but silent. The shared development projection helper retains verbose output by default, so other individual component tests are unchanged.
+
+
+## AdaLN gate-distribution diagnostic — 2026-12-12
+
+User ran `tools/inspect_adaln_activation_scale.py` at the representative 4-step interior schedule (`t_video=0.076923`, `t_audio=0.25`) using the real rank-8 GGUF projections for all 50 blocks.
+
+Observed mean-absolute modulation values (direct pruned-table projection):
+- Attention gate rises from 0.0582 at block 1 to 0.733 at block 30, 1.97 at block 40, 3.29 at block 48, and 2.61 at block 50.
+- MLP gate rises from 0.123 at block 1 to 0.291 at block 30, 0.455 at block 40, 0.660 at block 48, and 0.466 at block 50.
+- Attention scale mean reaches 1.62 at block 49; MLP scale mean reaches 0.577 at block 49.
+- The direct and extra-SiLU interpretations were already close in the preceding all-block comparison; this component breakdown does not justify changing the pruned AdaLN interpretation.
+
+Interpretation: later blocks have materially larger learned attention gates, so gate-amplified residual contributions deserve measurement. The statistics alone do not establish an error: they are learned per-layer values, and the test does not compare them with a full-precision official checkpoint output. Do not clamp gates, apply an extra SiLU, or alter the modulation ordering based on these magnitudes.
+
+Next diagnostic: rerun the integrated 50-block synthetic test with the new compact branch/gate RMS trace. It now reports, per completed block, input/after-attention/output RMS plus attention and FFN branch, gate, and gated-delta RMS. Large-but-finite values no longer produce repeated stage spam; non-finite values still fail immediately. This should identify whether growth is driven mainly by branch outputs, learned gates, or residual accumulation. The input remains synthetic, so this is still a diagnostic—not an inference correctness or generation test. Keep 512x288 / 121 frames.
