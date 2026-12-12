@@ -6,7 +6,13 @@ A from-scratch, low-VRAM inference engine for MiniMax-H3 FL2VA: joint video and 
 
 This project is a clean implementation. It does not migrate or reuse the previous LowVRAM-MiniMax-H3 generation pipeline.
 
-## Studio application\n\nThe local browser UI is a Flask app. Install the application and VAE dependencies with `pip install -r requirements.txt` (install CUDA-enabled PyTorch separately for your system). Run `python app.py`; the default address is `http://127.0.0.1:7862`.\n\nThe web layer lives in `app.py`, `templates/index.html`, and `static/`. The FL2VA engine remains under `studio/`.\n\n## Development
+## Studio application
+
+The local browser UI is a Flask app. Install the application and VAE dependencies with `pip install -r requirements.txt` (install CUDA-enabled PyTorch separately for your system). Run `python app.py`; the default address is `http://127.0.0.1:7862`.
+
+The web layer lives in `app.py`, `templates/index.html`, and `static/`. The FL2VA engine remains under `studio/`.
+
+## Development
 
 - All development is committed directly to `main`.
 - Target environment: Windows, NVIDIA GTX 1650 4GB VRAM, 16GB system RAM.
