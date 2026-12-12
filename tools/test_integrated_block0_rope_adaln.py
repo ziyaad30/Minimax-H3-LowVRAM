@@ -32,9 +32,14 @@ def apply_partial_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) ->
     # VeOmni partial/eager.py: rotate first cos.shape[-1] channels only.
     rotary_dim = cos.shape[-1]
     rotated, passed = x[..., :rotary_dim], x[..., rotary_dim:]
+    # Keep the activation dtype: the released eager op receives RoPE tables
+    # prepared in the attention dtype, and SDPA requires Q/K/V dtype agreement.
+    cos = cos.to(dtype=x.dtype).unsqueeze(1)
+    sin = sin.to(dtype=x.dtype).unsqueeze(1)
     first, second = rotated.chunk(2, dim=-1)
     rotate_half = torch.cat((-second, first), dim=-1)
-    return torch.cat((rotated * cos.unsqueeze(1) + rotate_half * sin.unsqueeze(1), passed), dim=-1)
+    embedded = rotated * cos + rotate_half * sin
+    return torch.cat((embedded, passed), dim=-1)
 
 
 def load_fp16_or_fp32(tensor, shape: tuple[int, ...], name: str) -> torch.Tensor:
