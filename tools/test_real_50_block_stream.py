@@ -8,8 +8,13 @@ patch predictions. Latents remain synthetic until the joint sampler is wired.
 from __future__ import annotations
 
 import gc
+import sys
 import time
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import numpy as np
 import torch
@@ -25,7 +30,6 @@ from studio.transformer import H3Transformer
 from studio.output_heads import H3OutputHeads
 from studio.scheduler import time_shift_sigma
 
-ROOT = Path(__file__).resolve().parents[1]
 MODELS = Path(r"C:\Users\User\PycharmProjects\pythonProject\models")
 MODEL_PATH = MODELS / "diffusion_models" / "minimax_h3_fl2va_pruned-Q4_K.gguf"
 QWEN_PATH = MODELS / "text_encoders" / "Qwen3VL-4B-Instruct-Q4_K_M.gguf"
