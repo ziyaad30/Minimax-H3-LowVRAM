@@ -818,3 +818,20 @@ Observed:
 This validates the Krea 2-style four-block trim cadence for this H3 test: resident working-set pages are reclaimed while private committed memory and the live CUDA hidden state remain available. Do not interpret a 0.00 GiB working-set reading as the process having no live allocations; it is the immediate post-trim resident working set rounded to two decimals.
 
 Next controlled scale test: extend to 16 sequential blocks (0–15), retain sequence length 4096, tile-on-demand Q4_K projection, and trim every four blocks. Keep compact progress output. Stop if system RAM approaches 14 GiB or the trim fails. This is still synthetic-input block execution, not full FL2VA generation or full-model correctness.
+
+
+## Sixteen-block streaming validation — passed
+
+User ran the tile-on-demand sequential stream across transformer blocks 0–15 at sequence length 4096, with a working-set trim every four blocks.
+
+Results:
+- All 16 block executions passed with finite outputs of shape [4096, 5376].
+- Four trim calls succeeded (after blocks 3, 7, 11, 15).
+- System RAM after trims: 11.5, 11.2, 11.2, 11.1 GiB respectively; final system RAM 11.1/15.9 GiB.
+- Process working set fell to 0.00 GiB at each trim and ended at 0.01 GiB (rounded).
+- Private committed memory stayed at 3.86 GiB.
+- CUDA peak stayed at 1498 MB.
+- Runtime 51.1 seconds; final synthetic-stream checksum -19759740.411.
+- Memory remained stable over twice the previously tested block count. This supports retaining configurable four-block trimming in the eventual engine.
+
+Next controlled scale test: blocks 0–31, still sequence length 4096, tile-on-demand Q4_K, and trim every four blocks. Keep a hard stop if system RAM reaches 14 GiB or any trim fails. This validates streaming/memory lifecycle only; inputs are synthetic and this does not establish complete FL2VA inference correctness.
