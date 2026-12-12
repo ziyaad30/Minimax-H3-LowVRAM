@@ -139,7 +139,7 @@ def project_stream(x: torch.Tensor, raw: np.ndarray, out_features: int,
     expected = (out_features * blocks_per_row, 144)
     if raw.shape != expected:
         raise ValueError(f"{name}: expected Q4_K payload {expected}, got {raw.shape}")
-    output = torch.empty((x.shape[0], out_features), device="cuda", dtype=torch.float16)
+    output = torch.empty((x.shape[0], out_features), device="cuda", dtype=torch.float32)
     total = math.ceil(out_features / ROW_TILE)
     for tile_id, row0 in enumerate(range(0, out_features, ROW_TILE), 1):
         row1 = min(row0 + ROW_TILE, out_features)
@@ -148,7 +148,7 @@ def project_stream(x: torch.Tensor, raw: np.ndarray, out_features: int,
         matrix = np.asarray(decoded, dtype=np.float32).reshape(row1-row0, in_features)
         weight = torch.from_numpy(matrix.copy()).to("cuda")
         result = F.linear(x.float(), weight)
-        output[:, row0:row1].copy_(result.to(torch.float16))
+        output[:, row0:row1].copy_(result)
         del decoded, matrix, weight, result
         if tile_id == total:
             torch.cuda.synchronize()
@@ -309,12 +309,16 @@ def main() -> None:
         del normalized, attn_input
         # MiniMax/HF fused QKV is contiguous [all-Q | all-K | all-V].
         q_raw, k_raw, v_raw = qkv.chunk(3, dim=-1)
-        q = rms_norm(q_raw.reshape(seq, HEADS, HEAD_DIM).float(), q_norm).half()
-        k = rms_norm(k_raw.reshape(seq, HEADS, HEAD_DIM).float(), k_norm).half()
-        v = v_raw.reshape(seq, HEADS, HEAD_DIM).half()
+        q = rms_norm(q_raw.reshape(seq, HEADS, HEAD_DIM).float(), q_norm)
+        k = rms_norm(k_raw.reshape(seq, HEADS, HEAD_DIM).float(), k_norm)
+        v = v_raw.reshape(seq, HEADS, HEAD_DIM).float()
         del qkv
+        check_finite("QK normalization", q, block_index)
+        check_finite("QK normalization", k, block_index)
         q = apply_partial_rope(q, rope_cos, rope_sin)
         k = apply_partial_rope(k, rope_cos, rope_sin)
+        check_finite("RoPE Q", q, block_index)
+        check_finite("RoPE K", k, block_index)
         q, k, v = (z.permute(1, 0, 2).unsqueeze(0) for z in (q, k, v))
         attended = torch.empty_like(q)
         chunks = math.ceil(seq / QUERY_TILE)
@@ -333,7 +337,7 @@ def main() -> None:
         attn_out = project_stream(attended, raw_weights["attn.out_proj.weight"], HIDDEN, INNER, "attention output", start)
         del attended
         check_finite("attention output projection", attn_out, block_index)
-        x = x + gate_a * attn_out.float()
+        x = x + gate_a * attn_out
         check_finite("attention residual", x, block_index)
         del attn_out
 
@@ -343,14 +347,16 @@ def main() -> None:
         fc1 = project_stream(mlp_input, raw_weights["mlp.fc1.weight"], 2 * FFN, HIDDEN, "MLP-FC1", start)
         check_finite("MLP-FC1", fc1, block_index)
         del mlp_input
-        # Diffusers SwiGLU returns first_half * SiLU(second_half).
-        up, gate = fc1.chunk(2, dim=-1)
-        mlp_hidden = (up.float() * F.silu(gate.float())).half()
-        del fc1, gate, up
+        # Original H3 GGUF stores FC1 halves as [gate, value].
+        # Match the working engine: SiLU(gate) * value, in FP32.
+        gate, value = fc1.chunk(2, dim=-1)
+        mlp_hidden = F.silu(gate.float()) * value.float()
+        del fc1, gate, value
         ff_out = project_stream(mlp_hidden, raw_weights["mlp.fc2.weight"], HIDDEN, FFN, "MLP-FC2", start)
         check_finite("MLP-FC2", ff_out, block_index)
         del mlp_hidden
-        x = x + gate_m * ff_out.float()
+        x = x + gate_m * ff_out
+        check_finite("MLP residual", x, block_index)
         del ff_out
         torch.cuda.synchronize()
         check_finite("block output", x, block_index)
