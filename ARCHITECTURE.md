@@ -154,5 +154,6 @@ Everything under `tools/` is development-only. These scripts are for audits, par
 - `tools/bench_block_fp32_residency.py`
 - `tools/bench_q4_k_decode_stream.py`
 - `tools/bench_q4_k_decoder_numpy.py`
+- `tools/bench_q4_k_decoder_direct.py`
 
-The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Row-chunked decoding did not materially reduce decode time on block 0 (approximately 1.8 seconds for all four Q4_K matrices). The next experiment compares gguf-py against a bounded-tile vectorized NumPy decoder with exact parity checks. Do not select a decoder until measured on the target machine.
+The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Row-chunked decoding did not materially reduce decode time on block 0 (approximately 1.8 seconds for all four Q4_K matrices). A bounded-tile vectorized NumPy decoder achieved exact parity and reduced block-0 four-projection decode time from 1,822 ms to 1,647 ms at 512 output rows (about 9.6%). The next experiment writes unpacked groups directly into the final FP32 output buffer to reduce intermediate allocations. Do not select a decoder until measured on the target machine. Do not select a decoder until measured on the target machine.
