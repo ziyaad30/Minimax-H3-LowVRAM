@@ -358,3 +358,55 @@ Interpretation:
 - This validates decode/cache/projection scheduling for the four large matrices only. It is not a complete transformer block and does not yet validate attention, RoPE, QK normalization, joint video/audio attention, AdaLN, FFN residual composition, or denoising.
 
 **Next engineering gate:** implement a CPU reference for the complete block's non-quantized operations and tensor-shape flow, then integrate the four quantized projections into that reference block with parity tests. Before optimizing whole-model scheduling, determine the exact block operation order and layouts from a trustworthy implementation/checkpoint conversion source. Avoid inventing attention or residual semantics from tensor names alone.
+
+
+### Authoritative transformer implementation located
+
+The official Hugging Face Diffusers implementation is available at:
+
+- `huggingface/diffusers/src/diffusers/models/transformers/transformer_minimax_h3.py`
+- Source URL: https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/transformers/transformer_minimax_h3.py
+- Official model configuration: https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/FL2VA/transformer/config.json
+
+The official implementation removes the need to infer block semantics from GGUF tensor names. Its documented architecture and forward path establish:
+
+**Packed sequence**
+- One packed sequence contains video, text and audio rows.
+- Modality tags are 0=video, 1=text, 2=audio.
+- Each row has a timestep index and a 3-axis (t,h,w) rotary position.
+- Main transformer attention is full, non-causal self-attention over the packed sequence. There is no cross-attention and no separate per-modality transformer stack.
+- Modality-specific behavior comes from input projections, per-row AdaLN selection and separate final video/audio output heads.
+
+**Exact main-block order**
+1. Compute six AdaLN modulation tensors: `shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp`.
+2. `norm1 = RMSNorm(hidden_states)`.
+3. Apply attention modulation: `norm1 * (1 + scale_msa[row]) + shift_msa[row]`.
+4. Fused QKV projection; split Q, K and V.
+5. Reshape each to [sequence, 56 heads, 128 channels].
+6. Apply per-head RMSNorm to Q and K (epsilon 1e-5).
+7. Apply 3-axis RoPE to Q and K. The official implementation rotates 96 channels per head (16 frequencies × 3 axes × 2); the remaining 32 head channels pass through unchanged.
+8. Full non-causal self-attention over the packed sequence.
+9. Flatten heads and apply attention output projection.
+10. First gated residual: `x = residual + gate_msa[row] * attention_output`.
+11. `norm2 = RMSNorm(x)`, then apply `scale_mlp` and `shift_mlp`.
+12. SwiGLU FFN: one fused projection to 2 × 14336, split into two halves, apply `SiLU(gate) * up`, then project 14336 → 5376.
+13. Second gated residual: `x = residual + gate_mlp[row] * ff_output`.
+
+The block's norm eps and QK norm eps are both 1e-5. Attention inner width is 56 × 128 = 7168, larger than the 5376 residual width. The official source's FFN uses SwiGLU and bias-free projection layers.
+
+**Official top-level forward order**
+1. Project video, audio and text input rows independently.
+2. Run the two plain pre-norm token-refiner blocks on text, then final text RMSNorm.
+3. Scatter text/video/audio embeddings into the packed sequence using their respective index arrays.
+4. Build timestep embeddings and row-wise AdaLN indices: `timestep_indices * 3 + token_tags`.
+5. Compute 3-axis rotary frequencies/cos/sin from position IDs.
+6. Run the 50 shared transformer blocks.
+7. Apply final RMSNorm + timestep modulation and separate video/audio output heads.
+
+**Important checkpoint-format distinction**
+The official Diffusers class represents the original unpruned AdaLN/time-embedding parameterization. Our GGUF omits the four full `time_embedder.*` tensors and instead uses the already-audited shared rank-8 `adaln_t_table` plus per-block rank-8 projection matrices. The block's six modulation meanings and ordering are established by the official implementation, but the pruned table lookup/projection must use the independently verified conversion logic; do not load the GGUF rank-8 weights as if they were full Diffusers linear weights.
+
+An independent implementation was also located in `thu-ml/TurboDiffusion/turbodiffusion/h3/dit/model.py`; its block confirms fused QKV, per-head Q/K RMSNorm, RoPE, two gated residuals and SwiGLU (FC1 split into gate/up, FC2 after `silu(gate) * up`). Use it as a cross-check, not as a replacement for the official Diffusers reference.
+
+**Next implementation gate**
+Create a small-sequence block-0 reference test using the exact official operation order, actual block-0 GGUF tensors and the rank-8 AdaLN path. Validate intermediate shapes, finite values and numerical parity of each projection/attention/FFN stage. Keep sequence length deliberately small for the GTX 1650, but exercise mixed modality tags and positions. This test must remain a temporary `tools/` script and must not be imported by Studio. Do not begin full 50-block inference until block-0 reference behavior passes.
