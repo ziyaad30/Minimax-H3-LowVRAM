@@ -1,1 +1,2 @@
--r requirements-vae.txt\nFlask>=3.0.0\n
+-r requirements-vae.txt
+Flask>=3.0.0
