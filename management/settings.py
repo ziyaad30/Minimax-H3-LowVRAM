@@ -24,6 +24,12 @@ DIFFUSION_MODEL_PATH = Path(os.getenv(
     str(MODELS_DIR / "diffusion_models" / "minimax_h3_fl2va_pruned-Q4_K.gguf"),
 )).expanduser()
 
+# Optional four-step FL2V Turbo LoRA.
+TURBO_LORA_PATH = Path(os.getenv(
+    "H3_TURBO_LORA",
+    str(MODELS_DIR / "loras" / "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"),
+)).expanduser()
+
 # Prompt encoder and projection.
 TEXT_ENCODER_PATH = Path(os.getenv(
     "H3_TEXT_ENCODER",
@@ -116,7 +122,7 @@ def validate_model_paths(*, require_vae: bool = False) -> dict[str, Path]:
 
 
 __all__ = [
-    "MODELS_DIR", "DIFFUSION_MODEL_PATH", "TEXT_ENCODER_PATH",
+    "MODELS_DIR", "DIFFUSION_MODEL_PATH", "TURBO_LORA_PATH", "TEXT_ENCODER_PATH",
     "CLIP_PROJECTION_PATH", "VIDEO_VAE_PATH", "AUDIO_VAE_PATH",
     "OUTPUT_DIR", "DEFAULT_WIDTH", "DEFAULT_HEIGHT", "DEFAULT_FPS",
     "DEFAULT_FRAMES", "DEFAULT_DURATION_SECONDS", "MIN_DURATION_SECONDS", "MAX_DURATION_SECONDS",
