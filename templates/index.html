@@ -27,12 +27,12 @@
   <div class="rule"></div>
   <div class="panel-head"><div class="panel-title"><span class="index">02</span><h2>Video format</h2></div><span class="tag">OUTPUT</span></div>
   <div class="two">
-   <div><label class="label">WIDTH</label><input class="field" id="width" type="number" value="512" step="32"></div>
-   <div><label class="label">HEIGHT</label><input class="field" id="height" type="number" value="288" step="32"></div>
+   <div><label class="label">WIDTH</label><div class="number-stepper"><button type="button" data-number="down" aria-label="Decrease width">−</button><input class="field" id="width" type="number" value="512" min="64" step="32"><button type="button" data-number="up" aria-label="Increase width">+</button></div></div>
+   <div><label class="label">HEIGHT</label><div class="number-stepper"><button type="button" data-number="down" aria-label="Decrease height">−</button><input class="field" id="height" type="number" value="288" min="64" step="32"><button type="button" data-number="up" aria-label="Increase height">+</button></div></div>
   </div>
   <div class="presets" role="group" aria-label="Aspect ratio"><button type="button" class="preset active" data-w="512" data-h="288" aria-pressed="true">LANDSCAPE<br>16:9</button><button type="button" class="preset" data-w="512" data-h="640" aria-pressed="false">PORTRAIT<br>4:5</button><button type="button" class="preset" data-w="512" data-h="512" aria-pressed="false">SQUARE<br>1:1</button><button type="button" class="preset" data-w="288" data-h="512" aria-pressed="false">VERTICAL<br>9:16</button></div>
   <div class="two" style="margin-top:13px">
-   <div class="setting"><label class="label" for="duration">DURATION · SECONDS</label><input class="field" id="duration" type="number" value="5" min="1" max="20" step="1"></div>
+   <div class="setting"><label class="label" for="duration">DURATION · SECONDS</label><div class="number-stepper"><button type="button" data-number="down" aria-label="Decrease duration">−</button><input class="field" id="duration" type="number" value="5" min="1" max="20" step="1"><button type="button" data-number="up" aria-label="Increase duration">+</button></div></div>
    <div class="setting"><label class="label">FRAME RATE</label><select class="select" id="fps"><option value="24">24 FPS</option></select></div>
   </div>
   <div class="rule"></div>
@@ -40,11 +40,11 @@
   <div class="range-line"><label class="label">DENOISING STEPS</label><div class="stepper"><button id="minus">−</button><input id="steps" type="number" value="8" min="1" max="20"><button id="plus">+</button></div></div>
   <div class="settings-grid">
    <div class="setting"><label class="label">SAMPLER</label><select class="select" id="sampler"><option value="res_multistep">RES MULTISTEP</option><option value="euler">EULER</option></select></div>
-   <div class="setting"><label class="label">SEED</label><input class="field" type="number" value="-1" id="seed"></div>
+   <div class="setting"><label class="label">SEED</label><div class="number-stepper"><button type="button" data-number="down" aria-label="Decrease seed">−</button><input class="field" type="number" value="-1" id="seed" step="1"><button type="button" data-number="up" aria-label="Increase seed">+</button></div></div>
   </div>
   <div class="rule"></div>
   <div class="switch-row"><span>Enable FL2V Turbo LoRA · 4-step adapter</span><input class="switch" type="checkbox" id="turbo-lora"></div>
-  <div class="setting" style="margin-top:10px"><label class="label" for="turbo-strength">TURBO LORA STRENGTH</label><input class="field" id="turbo-strength" type="number" value="1.0" min="0" max="2" step="0.05" disabled></div>
+  <div class="setting" style="margin-top:10px"><label class="label" for="turbo-strength">TURBO LORA STRENGTH</label><div class="number-stepper"><button type="button" data-number="down" aria-label="Decrease Turbo LoRA strength">−</button><input class="field" id="turbo-strength" type="number" value="1.0" min="0" max="2" step="0.05" disabled><button type="button" data-number="up" aria-label="Increase Turbo LoRA strength">+</button></div></div>
   <div class="note">Streams one adapter block at a time. The current standalone transformer applies the 50 DiT blocks; token-refiner execution is not implemented.</div>
   <div class="switch-row"><span>Joint stereo audio generation</span><input class="switch" type="checkbox" id="audio-enabled" checked></div>
   <div class="generate-row"><button class="generate" id="generate">✳ &nbsp; GENERATE VIDEO</button><button class="cancel" id="cancel">CANCEL</button></div>
