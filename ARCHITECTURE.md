@@ -280,6 +280,27 @@ This is the H3 adaptation of the Krea 2 periodic block-trimming lesson. The trim
 
 
 
-### Next scale-up measurement
+### Whole-checkpoint Q4_K decode — completed successfully
 
-The next benchmark expands beyond block 0: `tools/bench_all_q4_k_parallel.py` will enumerate every 2D Q4_K tensor in the GGUF, decode bounded row tiles with 1/2/4/8 workers, and report tensor count, quantized bytes, decoded values, elapsed time, and checksum. It is a decode-throughput and memory-boundedness measurement only; it does not claim transformer-block parity. This will establish the real whole-checkpoint Q4_K decode cost before designing the 50-block execution/cache schedule.
+User ran `tools/bench_all_q4_k_parallel.py` against the complete GGUF on the target Windows system. The benchmark indexed and processed all 208 Q4_K tensors, representing 10.497 GB of quantized data and 20,038,287,360 decoded values. The theoretical expanded FP32 size is 74.648 GB; this was not resident simultaneously.
+
+Correctness:
+- All 208 tensors passed the one-tile parity check against gguf-py.
+- Maximum absolute decoder error: 0.
+- Every worker sweep decoded the same number of values and produced the same checksum: `-18.74870`.
+- The run completed in 5.2 minutes without the earlier memory-exhaustion failure.
+
+| CPU workers | Whole-checkpoint decode | Speedup vs 1 worker |
+|---:|---:|---:|
+| 1 | 123,680 ms | 1.00× |
+| 2 | 76,565 ms | 1.62× |
+| 4 | 54,155 ms | 2.28× |
+| 8 | **48,036 ms** | **2.57×** |
+
+Interpretation:
+- Eight workers remain the fastest measured setting on this machine.
+- Scaling is sublinear: moving from 4 to 8 workers improves total time by about 11.3%, much less than the gains from 1 to 4 workers.
+- The result establishes the full-checkpoint CPU decode cost and proves the bounded benchmark can process all Q4_K data without materializing the 74.648 GB FP32 expansion.
+- This remains a decoder throughput benchmark. It does not establish per-step inference time, full-block correctness, or the best runtime scheduling strategy.
+
+**Updated next direction:** stop expanding decoder-only benchmarks. The next engineering gate should measure a realistic block execution schedule: keep the active block's FP32 weights/buffers bounded, overlap CPU decoding with CUDA projection only where safe, and test periodic host-memory trimming at configurable block intervals. Include the non-Q4_K tensors and the attention/norm/AdaLN operations in the eventual block reference path. Do not extrapolate 48 seconds into a generation estimate or decode all 50 blocks afresh on every denoising step without first evaluating caching/residency.
