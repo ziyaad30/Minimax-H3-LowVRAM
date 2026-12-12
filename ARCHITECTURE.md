@@ -410,3 +410,23 @@ An independent implementation was also located in `thu-ml/TurboDiffusion/turbodi
 
 **Next implementation gate**
 Create a small-sequence block-0 reference test using the exact official operation order, actual block-0 GGUF tensors and the rank-8 AdaLN path. Validate intermediate shapes, finite values and numerical parity of each projection/attention/FFN stage. Keep sequence length deliberately small for the GTX 1650, but exercise mixed modality tags and positions. This test must remain a temporary `tools/` script and must not be imported by Studio. Do not begin full 50-block inference until block-0 reference behavior passes.
+
+
+### Real-weight block-0 reference smoke test added
+
+Added `tools/test_block0_reference.py` as a temporary test-only implementation of one real transformer block. It follows the official Diffusers block operation order and uses the already-verified pruned rank-8 AdaLN interpolation/projection path.
+
+The test:
+- Loads the real block-0 Q4_K matrices and decodes them into bounded FP32 host arrays using 8 CPU workers and 512-row tiles.
+- Loads the actual block-0 RMSNorm and per-head Q/K RMSNorm weights, plus the real `rope.inv_freq`.
+- Loads `adaln_t_table` and the block-0 rank-8 AdaLN projection/bias, interpolates at normalized timestep 0.37, and produces the six modality-specific modulation rows.
+- Builds a deterministic six-row packed sequence with video, text and audio tags, and distinct 3-axis rotary positions.
+- Executes RMSNorm, AdaLN modulation, fused QKV, per-head Q/K RMSNorm, 3-axis RoPE, full non-causal SDPA, attention output projection, gated residual, SwiGLU FC1/FC2, and the second gated residual.
+- Streams each large projection to CUDA in 512-output-row tiles; the full FP32 matrices remain in host RAM.
+- Checks all major projection outputs and the final block output for expected shapes and finite values, then reports checksum and peak CUDA allocation.
+
+Run this file in PyCharm to perform the first actual block-0 execution using the user's GGUF weights.
+
+**Scope and limitations:** this is a small-sequence real-weight smoke test (6 packed rows), not a comparison against a full BF16 Diffusers checkpoint and not yet a full independent numerical parity proof. It validates that the real GGUF tensors can be assembled into the documented block operations and produce finite outputs. It does not test token refinement, top-level input packing, the 50-block loop, final output heads, VAE, or generation. If it fails, preserve the concise error and stop before implementing the next layer.
+
+The official reference is Hugging Face Diffusers `transformer_minimax_h3.py` (Apache-2.0); an independent TurboDiffusion implementation is used as a structural cross-check. The GGUF rank-8 AdaLN path remains sourced from the previously audited pruning conversion and must not be replaced with the original full time-embedding MLP.
