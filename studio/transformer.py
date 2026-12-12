@@ -285,7 +285,7 @@ def _block_modulations(
 ) -> tuple[torch.Tensor, ...]:
     cached = _ADALN_PLAN_CACHE.get(cache_key, block_index)
     if cached is not None:
-        mod_v, mod_a = cached.unbind(dim=0)
+        video_mod, text_mod, audio_mod = cached.unbind(dim=0)
         del cached
     else:
         prefix = f"blocks.{block_index}.adaln_proj.linear"
@@ -299,8 +299,11 @@ def _block_modulations(
         curve_a = _interpolate_table(table, timestep_audio)
         mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
         mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
-        _ADALN_PLAN_CACHE.put(cache_key, block_index, mod_v, mod_a)
-        del weight, bias, curve_v, curve_a
+        video_mod, text_mod, audio_mod = mod_v[0], mod_v[1], mod_a[2]
+        _ADALN_PLAN_CACHE.put(
+            cache_key, block_index, video_mod, text_mod, audio_mod
+        )
+        del weight, bias, curve_v, curve_a, mod_v, mod_a
 
     tags = token_tags.to("cuda")
     selected = torch.empty(
@@ -308,11 +311,11 @@ def _block_modulations(
     )
     video_rows, text_rows, audio_rows = tags == 0, tags == 1, tags == 2
     for parameter_index in range(6):
-        selected[video_rows, parameter_index] = mod_v[0, parameter_index]
-        selected[text_rows, parameter_index] = mod_v[1, parameter_index]
-        selected[audio_rows, parameter_index] = mod_a[2, parameter_index]
+        selected[video_rows, parameter_index] = video_mod[parameter_index]
+        selected[text_rows, parameter_index] = text_mod[parameter_index]
+        selected[audio_rows, parameter_index] = audio_mod[parameter_index]
     result = selected.unbind(dim=1)
-    del mod_v, mod_a, tags, selected
+    del video_mod, text_mod, audio_mod, tags, selected
     return result
 
 
