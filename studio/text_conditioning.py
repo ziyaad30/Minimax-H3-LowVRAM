@@ -93,7 +93,7 @@ def _q4_linear(x: torch.Tensor, raw: np.ndarray, out_features: int,
         result = F.linear(x.float(), weight)
         output[:, row0:row1].copy_(result.to(torch.float16))
         del decoded, matrix, weight, result
-        if tile == tiles or tile % 16 == 0:
+        if tile == tiles:
             torch.cuda.synchronize(x.device)
             _log(start, f"{name}: output tile {tile}/{tiles} | CUDA={torch.cuda.memory_allocated(x.device)/2**20:.0f} MiB")
     return output
@@ -131,7 +131,7 @@ def refine_text_embeddings(
     Output: CPU FP32 [1, tokens, 5376], ready for the FL2VA DiT text sequence.
     """
     start = time.perf_counter()
-    if not torch.cuda.is_available() and str(device).startswith("cuda"):
+    if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for the current Q4_K projection path")
     if text_states.ndim != 3 or text_states.shape[0] != 1 or text_states.shape[-1] != TEXT_WIDTH:
         raise ValueError(f"Expected [1, tokens, {TEXT_WIDTH}], got {tuple(text_states.shape)}")
@@ -141,6 +141,8 @@ def refine_text_embeddings(
         raise FloatingPointError("Input text conditioning contains NaN or Inf")
 
     device = torch.device(device)
+    if device.type != "cuda":
+        raise ValueError("The current Q4_K streaming implementation requires a CUDA device")
     gguf_path = Path(gguf_path)
     if not gguf_path.is_file():
         raise FileNotFoundError(gguf_path)
