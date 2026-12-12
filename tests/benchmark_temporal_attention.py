@@ -6,13 +6,18 @@ an approximation because the released transformer uses global attention.
 
 Run:
     python tests/benchmark_temporal_attention.py
-    python tests/benchmark_temporal_attention.py --radius 2 --repeats 2
 """
 from __future__ import annotations
 
-import argparse
 import statistics
 import time
+import sys
+from pathlib import Path
+
+# Make repository-root packages importable when launched from any working directory.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import torch
 import torch.nn.functional as F
@@ -90,14 +95,10 @@ def measure(fn, repeats):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--text-tokens", type=int, default=256)
-    parser.add_argument("--radius", type=int, default=1,
-                        help="Video latent-frame attention radius (1 = 3-frame window).")
-    parser.add_argument("--repeats", type=int, default=2)
-    args = parser.parse_args()
-    if args.text_tokens < 1 or args.radius < 0 or args.repeats < 1:
-        raise SystemExit("text-tokens/repeats must be positive and radius non-negative")
+    # Edit these values here when testing; no command-line arguments required.
+    text_tokens = 256
+    radius = 2  # Five latent frames: current frame +/- 2.
+    repeats = 2
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is required")
 
@@ -107,7 +108,7 @@ def main():
     spatial_rows = (HEIGHT // 32) * (WIDTH // 32)
     video_rows = plan.latent_t * spatial_rows
     audio_rows = 2 * audio_t
-    text_audio_rows = args.text_tokens + audio_rows
+    text_audio_rows = text_tokens + audio_rows
     sequence = text_audio_rows + video_rows
 
     print(
@@ -115,7 +116,7 @@ def main():
         f"| frames={frames} | latent_t={plan.latent_t} "
         f"| spatial/frame={spatial_rows} | video={video_rows} "
         f"| text_audio={text_audio_rows} | sequence={sequence} "
-        f"| temporal_radius={args.radius} | query_tile={QUERY_TILE}",
+        f"| temporal_radius={radius} | query_tile={QUERY_TILE}",
         flush=True,
     )
     print("NOTE | windowed mode is approximate; production remains global", flush=True)
@@ -127,7 +128,7 @@ def main():
 
     print("RUN | global attention", flush=True)
     out_global, t_global, m_global = measure(
-        lambda: global_attention(q, k, v), args.repeats
+        lambda: global_attention(q, k, v), repeats
     )
     print(f"GLOBAL | median={t_global:.3f}s | peak_cuda={m_global:.0f}MiB", flush=True)
 
@@ -136,9 +137,9 @@ def main():
         lambda: temporal_window_attention(
             q, k, v, text_audio_rows=text_audio_rows,
             video_frames=plan.latent_t, spatial_rows=spatial_rows,
-            radius=args.radius,
+            radius=radius,
         ),
-        args.repeats,
+        repeats,
     )
     diff = (out_global - out_local).abs()
     cosine = F.cosine_similarity(
