@@ -12,7 +12,7 @@ from pathlib import Path
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from management.settings import OUTPUT_DIR
-from studio.generation import generate_video
+from studio.turbo_lora_runtime import generate_video_with_turbo_lora as generate_video
 from studio.memory import host_memory_snapshot
 
 HOST = os.getenv("H3_HOST", "127.0.0.1")
