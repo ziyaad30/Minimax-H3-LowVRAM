@@ -18,7 +18,6 @@ from management.settings import (
     ATTENTION_QUERY_TILE,
     OUTPUT_HEAD_ROW_TILE,
     TRANSFORMER_CLEANUP_INTERVAL,
-    TRANSFORMER_CUBLASLT_PROJECTIONS,
 )
 from .packing import (
     build_packed_fl2va,
@@ -93,7 +92,6 @@ class H3ModelForward:
                 row_tile=TRANSFORMER_ROW_TILE,
                 query_tile=ATTENTION_QUERY_TILE,
                 cleanup_interval=TRANSFORMER_CLEANUP_INTERVAL,
-                cublaslt_projections=TRANSFORMER_CUBLASLT_PROJECTIONS,
             )
             self.output_heads = H3OutputHeads(
                 str(self.model_path), row_tile=OUTPUT_HEAD_ROW_TILE
