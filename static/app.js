@@ -2,8 +2,8 @@ const $=id=>document.getElementById(id);
 let poller=null;
 $('prompt').addEventListener('input',()=> $('chars').textContent=$('prompt').value.length);
 document.querySelectorAll('.preset').forEach(b=>b.addEventListener('click',()=>{
- document.querySelectorAll('.preset').forEach(x=>x.classList.remove('active'));
- b.classList.add('active');$('width').value=b.dataset.w;$('height').value=b.dataset.h;updateFormat();
+ document.querySelectorAll('.preset').forEach(x=>{x.classList.remove('active');x.setAttribute('aria-pressed','false')});
+ b.classList.add('active');b.setAttribute('aria-pressed','true');$('width').value=b.dataset.w;$('height').value=b.dataset.h;updateFormat();
 }));
 function updatePreviewAspect(){const w=Math.max(1,+$('width').value||512),h=Math.max(1,+$('height').value||288);const stage=document.querySelector('.stage');stage.style.aspectRatio=w+'/'+h;stage.style.maxWidth=h>w?'min(100%, 390px)':'100%';stage.style.marginInline='auto'}
 function updateFormat(){const w=+$('width').value||512,h=+$('height').value||288;$('dimensions').textContent=w+' × '+h+' PX';updatePreviewAspect()}
