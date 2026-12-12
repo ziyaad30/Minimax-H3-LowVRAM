@@ -156,6 +156,55 @@ def build_packed_fl2va(
     }
 
 
+
+def _load_f32_linear(reader_tensors: dict, prefix: str, in_features: int,
+                     out_features: int, device: str | torch.device) -> torch.nn.Linear:
+    """Load a small checkpoint F32 projection using GGUF's reversed dimensions."""
+    import numpy as np
+    from gguf import GGMLQuantizationType
+
+    weight_name = prefix + ".weight"
+    bias_name = prefix + ".bias"
+    if weight_name not in reader_tensors or bias_name not in reader_tensors:
+        raise KeyError(f"Missing {weight_name} or {bias_name}")
+    wt = reader_tensors[weight_name]
+    bt = reader_tensors[bias_name]
+    if wt.tensor_type != GGMLQuantizationType.F32 or bt.tensor_type != GGMLQuantizationType.F32:
+        raise TypeError(f"{prefix}: expected F32 weight and bias, got {wt.tensor_type}/{bt.tensor_type}")
+    raw_w = np.asarray(wt.data)
+    raw_b = np.asarray(bt.data)
+    if raw_w.size != in_features * out_features or raw_b.size != out_features:
+        raise ValueError(f"{prefix}: unexpected tensor element counts {raw_w.size}/{raw_b.size}")
+    # GGUF metadata lists dimensions in reversed PyTorch order.
+    weight = torch.from_numpy(raw_w.reshape(out_features, in_features).copy())
+    bias = torch.from_numpy(raw_b.reshape(out_features).copy())
+    layer = torch.nn.Linear(in_features, out_features, bias=True, dtype=torch.float32)
+    with torch.no_grad():
+        layer.weight.copy_(weight)
+        layer.bias.copy_(bias)
+    return layer.to(device=device)
+
+
+def load_fl2va_input_projections(
+    gguf_path: str,
+    *,
+    device: str | torch.device = "cuda",
+) -> tuple[torch.nn.Linear, torch.nn.Linear]:
+    """Load actual F32 video/audio patch projections from the FL2VA GGUF."""
+    from pathlib import Path
+    from gguf import GGUFReader
+
+    path = Path(gguf_path)
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    reader = GGUFReader(str(path), mode="r")
+    tensors = {t.name: t for t in reader.tensors}
+    video = _load_f32_linear(tensors, "video_patch_proj", 96, 5376, device)
+    audio = _load_f32_linear(tensors, "audio_patch_proj", 32, 5376, device)
+    del tensors, reader
+    return video, audio
+
+
 def assemble_joint_embeddings(
     text_embeddings: torch.Tensor,
     video_latent: torch.Tensor,
