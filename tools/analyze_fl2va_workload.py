@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
-"""Estimate real MiniMax-H3 FL2VA sequence sizes for five-second widescreen clips.
+"""Calculate MiniMax-H3 FL2VA's packed sequence from the released layout formulas.
 
-Engineering calculator only. It does not run the transformer or claim generation
-speed. The assumptions are printed so they can be reconciled with the official
-VAE implementation before being treated as exact.
+This is a shape calculator, not a runtime or memory predictor. Geometry and
+packing formulas mirror the public H3 inference implementation.
 """
 from __future__ import annotations
 
-import math
-
 FPS = 24
-DURATION_SECONDS = 5.0
-VIDEO_TEMPORAL_LATENTS = 37  # documented H3 layout estimate for 124 frames
-AUDIO_TOKENS_PER_SECOND_PER_CHANNEL = 40
-AUDIO_CHANNELS = 2
-VIDEO_SPATIAL_DOWNSAMPLE = 16
+NUM_FRAMES = 121  # user's previous five-second workload: 121 frames ~= 5.04s
+TEXT_TOKENS = 256  # illustrative prompt length; replace with measured Qwen3-VL length
+KEYFRAME_COUNT = 0  # T2VA=0; first/last-frame FL2VA can use 1 or 2
+VIDEO_VAE_SPATIAL = 16
 VIDEO_PATCH = 2
-ALIGNMENT = VIDEO_SPATIAL_DOWNSAMPLE * VIDEO_PATCH
+AUDIO_RATE = 40
+AUDIO_CHANNELS = 2
 REFERENCE_SEQUENCE = 6144
 
-# Exact 16:9 requests, plus nearby aligned canvases where useful.
 CANDIDATES = (
     ("512x288", 512, 288),
     ("640x360", 640, 360),
@@ -31,53 +27,49 @@ CANDIDATES = (
 )
 
 
-def aligned(value: int, multiple: int) -> int:
-    return math.ceil(value / multiple) * multiple
-
-
 def main() -> None:
-    frames = round(DURATION_SECONDS * FPS)
-    # H3 VAE frame layout documented as 17n+5; choose the next legal count.
-    legal_frames = frames if frames >= 5 and (frames - 5) % 17 == 0 else (
-        5 + math.ceil((frames - 5) / 17) * 17
-    )
-    duration = legal_frames / FPS
-    audio_tokens = math.ceil(duration * AUDIO_TOKENS_PER_SECOND_PER_CHANNEL) * AUDIO_CHANNELS
+    # Matches public FL2VA inference latent allocation.
+    video_latent_t = ((NUM_FRAMES - 5) // 17) * 5 + 2
+    audio_latent_t = round(NUM_FRAMES / FPS * AUDIO_RATE)
+    audio_rows = audio_latent_t * AUDIO_CHANNELS
+    alignment = VIDEO_VAE_SPATIAL * VIDEO_PATCH
 
-    print("MiniMax-H3 FL2VA | five-second widescreen workload estimate", flush=True)
-    print(f"Requested: {DURATION_SECONDS:.2f}s @ {FPS} FPS | nominal_frames={frames}", flush=True)
-    print(f"VAE frame layout: {legal_frames} frames ({duration:.3f}s) | video_latent_frames={VIDEO_TEMPORAL_LATENTS}", flush=True)
-    print(f"Audio estimate: {AUDIO_TOKENS_PER_SECOND_PER_CHANNEL} tokens/s/channel x {AUDIO_CHANNELS} channels = {audio_tokens} tokens", flush=True)
-    print(f"Video token grid: latent spatial downsample={VIDEO_SPATIAL_DOWNSAMPLE}, patch={VIDEO_PATCH}, alignment={ALIGNMENT}", flush=True)
-    print("NOTE: spatial/temporal/audio rates are engineering assumptions from current architecture notes; verify against official VAE/tokenizer code.", flush=True)
+    print("MiniMax-H3 FL2VA | exact packed-shape calculator", flush=True)
+    print(f"Frames={NUM_FRAMES} | duration={NUM_FRAMES / FPS:.3f}s | fps={FPS}", flush=True)
+    print(f"Video latent T=((frames-5)//17)*5+2 = {video_latent_t}", flush=True)
+    print(f"Audio latent T=round(frames/24*40) = {audio_latent_t} per channel | stereo rows={audio_rows}", flush=True)
+    print(f"Spatial: VAE /{VIDEO_VAE_SPATIAL}, patch /{VIDEO_PATCH} | input alignment={alignment}", flush=True)
+    print(f"Text tokens={TEXT_TOKENS} (illustrative; replace with actual prompt embedding length) | keyframes={KEYFRAME_COUNT}", flush=True)
+    print("Non-aligned dimensions are center-cropped/down-aligned by the released VAE processor, not rounded up.", flush=True)
     print()
-    print(f"{'request':>10} {'canvas':>11} {'crop/pad':>11} {'video':>9} {'audio':>7} {'joint':>9} {'vs 6144':>9} {'attn²':>9}")
-    print("-" * 88)
+    print(f"{'request':>10} {'used canvas':>13} {'grid':>9} {'video':>9} {'audio':>7} {'cond':>7} {'seq_len':>9} {'vs6144':>8} {'attn²':>8}")
+    print("-" * 100)
 
     for label, requested_w, requested_h in CANDIDATES:
-        canvas_w = aligned(requested_w, ALIGNMENT)
-        canvas_h = aligned(requested_h, ALIGNMENT)
-        video_grid_w = canvas_w // ALIGNMENT
-        video_grid_h = canvas_h // ALIGNMENT
-        video_tokens = VIDEO_TEMPORAL_LATENTS * video_grid_w * video_grid_h
-        joint = video_tokens + audio_tokens
-        ratio = joint / REFERENCE_SEQUENCE
-        attention_ratio = ratio * ratio
-        crop = f"{requested_w}x{requested_h}" if (canvas_w, canvas_h) != (requested_w, requested_h) else "none"
+        used_w = (requested_w // alignment) * alignment
+        used_h = (requested_h // alignment) * alignment
+        latent_w, latent_h = used_w // VIDEO_VAE_SPATIAL, used_h // VIDEO_VAE_SPATIAL
+        grid_w, grid_h = latent_w // VIDEO_PATCH, latent_h // VIDEO_PATCH
+        rows_per_frame = grid_w * grid_h
+        video_rows = video_latent_t * rows_per_frame
+        cond_rows = KEYFRAME_COUNT * rows_per_frame
+        seq_len = TEXT_TOKENS + cond_rows + audio_rows + video_rows
+        ratio = seq_len / REFERENCE_SEQUENCE
         print(
-            f"{label:>10} {canvas_w:4}x{canvas_h:<6} {crop:>11} "
-            f"{video_tokens:9,d} {audio_tokens:7,d} {joint:9,d} "
-            f"{ratio:8.2f}x {attention_ratio:8.2f}x",
+            f"{label:>10} {used_w:5}x{used_h:<7} {grid_w:3}x{grid_h:<3} "
+            f"{video_rows:9,d} {audio_rows:7,d} {cond_rows:7,d} {seq_len:9,d} "
+            f"{ratio:7.2f}x {ratio * ratio:7.2f}x",
             flush=True,
         )
 
     print()
     print("Interpretation:")
-    print("- 'joint' is estimated video + stereo-audio sequence length, before packing/padding details.")
-    print("- 'attn²' is the dense-attention sequence-area ratio vs 6,144 tokens, not a runtime prediction.")
-    print("- Cropping/padding is shown because the DiT patch grid needs aligned dimensions; verify actual VAE padding rules.")
-    print("- Conditioning/text tokens are not added: they may be cross-attention context rather than self-attention sequence.")
-    print("- No ETA is inferred from the synthetic 50-block test.")
+    print("- seq_len = text_len + keyframe_condition_rows + stereo_audio_rows + video_patch_rows.")
+    print("- One keyframe adds one spatial frame grid; two keyframes add two.")
+    print("- attn² is only the theoretical dense-attention area ratio vs 6,144 tokens, not an ETA.")
+    print("- Public H3 release uses full attention; its sparse-attention implementation is not included.")
+    print("- This does not include reference-media rows, padding, or any prompt-specific token length beyond TEXT_TOKENS.")
+    print("- This calculator does not execute H3 or predict whether a candidate fits the GTX 1650.")
 
 
 if __name__ == "__main__":
