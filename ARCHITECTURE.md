@@ -950,3 +950,20 @@ Added `tools/test_real_qkv_attention.py` as the next controlled test at the unch
 Run this temporary test in PyCharm: `tools/test_real_qkv_attention.py`.
 
 The test reports QKV projection wall time, CPU decode time, attention time, CUDA peak, and finite-output checksum. It intentionally does not yet apply multimodal RoPE, validate actual FL2VA packed token ordering, run the attention output projection or FFN, or execute a denoising step. Its hidden state is synthetic, and the 256 text rows remain illustrative. A pass would establish that the real quantized QKV projection and QK normalization can feed the measured attention path at the target sequence length; it would still not prove complete block or end-to-end generation correctness.
+
+## Real block-0 QKV + Q/K normalization + attention — passed
+
+User ran `tools/test_real_qkv_attention.py` on the GTX 1650 at the fixed 512x288 / 121-frame target. It loaded the real block-0 Q4_K fused QKV matrix and BF16 Q/K normalization vectors from the GGUF, decoded the QKV matrix in 512-row tiles, projected a synthetic FP32 hidden state, converted Q/K/V to FP16, and ran chunked full SDPA at query chunk 128.
+
+Measured:
+- Sequence length: 5,268 (includes the still-illustrative 256 text rows).
+- QKV projection wall time: 1.106 s.
+- CPU Q4_K decode portion: 0.812 s.
+- SDPA attention: 1.286 s.
+- Peak CUDA allocation: 836.4 MB.
+- Finite attention output; checksum: 0.000028.
+- All projection tiles and all 42 attention chunks completed.
+
+This confirms that the real block-0 QKV weights and Q/K norm weights can feed the full attention operation at the target sequence length within the GTX 1650's VRAM budget. It is still a component test: hidden states are synthetic, and multimodal RoPE, real FL2VA token ordering, attention output projection, FFN, full DiT residual/AdaLN semantics, denoising, conditioning, VAE, and generated media remain untested.
+
+Next engineering gate: extend the real-weight component test through block 0's attention output projection and both FFN projections, preserving bounded Q4_K row-tile decoding and the 512x288 / 5,268-row workload. Do not increase resolution or frame count. Keep the result explicitly labeled as a synthetic-hidden-state block computation until the exact RoPE and packed-modality path is validated.
