@@ -775,3 +775,15 @@ The temporary test's console output is now intentionally compact: one PASS line 
 ## Eight-block RAM diagnostic is next
 
 The eight-block tile-on-demand run passed in 25.1 seconds, but system RAM climbed from 11.5 to 13.5 GiB. Before extending beyond eight blocks, the next run instruments Windows process memory separately: system-wide physical RAM, this Python process working set (resident pages), and process private commit. After each block, it explicitly requests a working-set trim and EmptyWorkingSet, then logs the measurements. This distinguishes resident mapped GGUF pages from private allocations that are not being released. Keep the same eight blocks, 4096-token sequence, and tile-on-demand decode; do not increase the workload until the RAM trend is understood.
+
+
+## Windows process-memory instrumentation correction
+
+The first eight-block diagnostic printed `proc_metrics=unavailable` on every line, so it did not distinguish Python memory from system file-cache residency. The original ctypes call relied on implicit Windows API signatures; the failure was swallowed by a broad exception handler.
+
+The diagnostic now declares explicit 64-bit-safe Windows API argument and return types for `GlobalMemoryStatusEx` and `GetProcessMemoryInfo`, and reports the exception/error code instead of silently hiding the cause. Each snapshot reports:
+- System physical RAM in use.
+- This Python process's resident working set.
+- This process's private committed memory.
+
+Retest the same eight blocks at 4096 tokens. Compare the three values from startup, each block's PASS/release lines, and final cleanup. Do not increase the block count until the process metrics are available and the source of the system-RAM rise is understood.
