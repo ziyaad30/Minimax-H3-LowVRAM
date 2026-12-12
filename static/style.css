@@ -49,3 +49,15 @@ footer{display:flex;justify-content:space-between;padding:19px 0 15px;color:#655
 @media(max-width:440px){.crumb{font-size:8px}.topbar{height:53px}.hero h1{font-size:28px}.panel-pad{padding:14px}.stage{min-height:175px}.activity-foot span:nth-child(3){display:none}}
 
 .generate:disabled{opacity:.55;cursor:not-allowed;filter:saturate(.55);box-shadow:none}
+
+/* Consistent custom +/- controls for every numeric field. */
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+.number-stepper{display:flex;align-items:center;gap:0;background:var(--field);border:1px solid #39323e;border-radius:6px;overflow:hidden;min-width:0}
+.number-stepper:focus-within{border-color:#a84479;box-shadow:0 0 0 2px #ff3d9a12}
+.number-stepper button{flex:0 0 29px;width:29px;height:34px;border:0;background:transparent;color:var(--pink2);font-size:17px;line-height:1}
+.number-stepper button:hover:not(:disabled){background:#30202d;color:#fff}
+.number-stepper button:disabled{opacity:.35;cursor:not-allowed}
+.number-stepper input.field{flex:1;min-width:0;width:100%;height:34px;border:0;border-radius:0;box-shadow:none;text-align:center;padding:0 3px;background:transparent}
+.number-stepper input.field:focus{border:0;box-shadow:none}
+.number-stepper input.field:disabled{opacity:.45}
