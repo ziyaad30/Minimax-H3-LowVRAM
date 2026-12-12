@@ -70,6 +70,8 @@ def benchmark_q4(reader: GGUFReader, args: argparse.Namespace) -> None:
                 ).to("cuda")
                 output[:, row0:row1].copy_(F.linear(x, tile_weight))
                 del tile_np, tile_weight
+            if not bool(torch.isfinite(output).all()):
+                raise FloatingPointError("Q4_K projection produced NaN/Inf")
             torch.cuda.synchronize()
             elapsed = time.perf_counter() - start
             cpu_decode += decode_seconds
@@ -124,7 +126,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tokens", type=int, default=128)
     parser.add_argument("--sequence", type=int, default=512)
-    parser.add_argument("--rows", type=int, default=256)
+    parser.add_argument("--rows", type=int, default=1024)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
     if min(args.tokens, args.sequence, args.rows, args.repeats) < 1:
