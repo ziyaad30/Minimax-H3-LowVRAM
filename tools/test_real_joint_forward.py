@@ -28,10 +28,13 @@ from management.settings import (
     DEFAULT_FPS,
     DEFAULT_FRAMES,
     AUDIO_LATENT_RATE,
+    VIDEO_FLOW_SHIFT,
+    AUDIO_FLOW_SHIFT,
 )
 from studio.text_encoder import encode_prompt, close_cached_encoder
 from studio.text_conditioning import refine_text_embeddings
 from studio.model_forward import H3ModelForward
+from studio.scheduler import build_schedule
 
 PROMPT = "A cinematic wide shot of a coastal city at sunrise, waves moving along the shore."
 FRAMES = DEFAULT_FRAMES
@@ -43,8 +46,8 @@ AUDIO_T = round(FRAMES / FPS * AUDIO_LATENT_RATE)
 VIDEO_SHAPE = (1, 24, VIDEO_T, HEIGHT // 16, WIDTH // 16)
 AUDIO_SHAPE = (2, 32, AUDIO_T)
 SEED = 20261212
-SIGMA_VIDEO = 0.5
-SIGMA_AUDIO = 0.25
+TEST_SIGMA_INDEX = 3
+TEST_SCHEDULE_STEPS = 8
 
 
 def log(start: float, message: str) -> None:
@@ -79,6 +82,13 @@ def main() -> None:
     del text_states
     close_cached_encoder()
     log(start, f"Refined text embeddings={tuple(text_embeddings.shape)}")
+
+    video_sigmas, audio_sigmas = build_schedule(
+        "euler", TEST_SCHEDULE_STEPS, VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT
+    )
+    sigma_video = float(video_sigmas[TEST_SIGMA_INDEX])
+    sigma_audio = float(audio_sigmas[TEST_SIGMA_INDEX])
+    log(start, f"Using distinct schedule sigmas | video={sigma_video:.6f} audio={sigma_audio:.6f}")
 
     generator = torch.Generator(device="cpu").manual_seed(SEED)
     video_latent = torch.randn(VIDEO_SHAPE, generator=generator)
@@ -122,8 +132,8 @@ def main() -> None:
         video_prediction, audio_prediction = model(
             video_latent,
             audio_latent,
-            SIGMA_VIDEO,
-            SIGMA_AUDIO,
+            sigma_video,
+            sigma_audio,
             step_index=0,
             total_steps=1,
         )
