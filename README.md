@@ -8,7 +8,7 @@ This project is a clean implementation. It does not migrate or reuse the previou
 
 ## Development
 
-- Development branch: `main`
+- All development is committed directly to `main`.
 - Target environment: Windows, NVIDIA GTX 1650 4GB VRAM, 16GB system RAM.
 - Runtime and optimization decisions will be based on inspecting the exact checkpoint and measuring the new implementation.
 
