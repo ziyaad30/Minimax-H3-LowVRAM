@@ -254,6 +254,7 @@ def _project_q4k(
         row1 = min(row0 + row_tile, out_features)
         b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
         weight = _decode_q4k_cuda(raw[b0:b1], row1 - row0, in_features)
+        projected = F.linear(activation, weight)
         output[:, row0:row1].copy_(projected)
         del projected
         del weight
