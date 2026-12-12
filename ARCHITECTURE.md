@@ -653,3 +653,16 @@ Resident host FP32 projections=1.436 GiB
 The 8192-token mixed-modality real-weight block-0 test completed in 6.3 seconds total. Peak PyTorch CUDA allocation was 2822.2 MiB; the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This is still an isolated block-0 test with deterministic synthetic inputs, not full-model inference.
 
 Compared with 7680 tokens, peak CUDA allocation increased by 174.1 MiB for 512 additional tokens. The next test is a modest 8704-token increment. The estimated memory trend suggests this should remain below the previous 3.5 GiB stop threshold, but actual total device use must be monitored. Stop if total GPU use approaches 3.5 GiB; PyTorch's peak allocation does not include every driver/display allocation.
+
+### Block-0 sequence scaling — 8704 tokens PASS; host-memory warning
+
+User-run result:
+```text
+active-block decode_ms=968
+H3 block-0 real-weight execution: PASS | seq=8704 | modalities=video,text,audio | output=(8704, 5376) | checksum=-15853544.886207 | peak_vram_mb=2997.8
+Resident host FP32 projections=1.436 GiB
+```
+
+The 8704-token mixed-modality real-weight block-0 test completed in 7.3 seconds total. Peak PyTorch CUDA allocation was 2997.8 MiB; the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This remains an isolated block-0 test with deterministic synthetic inputs, not full-model inference.
+
+**Important system-RAM observation:** during this run, Windows system memory reached approximately 14/15.9 GiB. This is close to the physical limit and creates paging/desktop-stability risk even though the test completed. Do not increase sequence length further. Treat 8704 as a stress-test ceiling, not a recommended operating sequence length. For future tests, prioritize bounded host working sets and multi-block streaming/cache correctness rather than larger synthetic sequences. Any multi-block test must load/decode one block at a time, release its FP32 host weights at a safe block boundary, and preserve the live hidden-state tensor on CUDA. Measure system RAM throughout, not just the final resident cache size.
