@@ -63,7 +63,8 @@ def rms_norm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
 
 
 def project_stream(x: torch.Tensor, raw: np.ndarray, out_features: int,
-                   in_features: int, name: str, start: float) -> torch.Tensor:
+                   in_features: int, name: str, start: float,
+                   verbose: bool = True) -> torch.Tensor:
     blocks_per_row = in_features // 256
     if in_features % 256 or raw.shape != (out_features * blocks_per_row, 144):
         raise ValueError(f"{name}: invalid Q4_K matrix payload {raw.shape}")
@@ -81,10 +82,11 @@ def project_stream(x: torch.Tensor, raw: np.ndarray, out_features: int,
         result = F.linear(x.float(), weight)
         output[:, row_start:row_end].copy_(result.to(torch.float16))
         del decoded, matrix, weight, result
-        if tile_id == total_tiles or tile_id % 16 == 0:
+        if verbose and (tile_id == total_tiles or tile_id % 16 == 0):
             torch.cuda.synchronize()
             log(start, f"{name} tile={tile_id}/{total_tiles} | cuda={torch.cuda.memory_allocated()/1024**2:.0f}MB")
-    log(start, f"{name} complete | CPU_decode={decode_s:.2f}s")
+    if verbose:
+        log(start, f"{name} complete | CPU_decode={decode_s:.2f}s")
     return output
 
 
