@@ -6,12 +6,17 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from urllib.request import Request, urlopen
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from gguf import GGUFReader
 
 
+OFFICIAL_INDEX_URL = (
+    "https://raw.githubusercontent.com/MiniMax-AI/MiniMax-H3/main/"
+    "FL2VA/transformer/model.safetensors.index.json"
+)
 DEFAULT_GGUF = Path(
     r"C:\Users\User\PycharmProjects\pythonProject\models\diffusion_models\minimax_h3_fl2va_pruned-Q4_K.gguf"
 )
@@ -20,6 +25,32 @@ BLOCK_RE = re.compile(r"^(.*?)(?:blocks?|layers?)\.(\d+)\.(.+)$", re.IGNORECASE)
 
 def type_name(value: object) -> str:
     return getattr(value, "name", str(value))
+
+
+def compare_official_index(gguf_names: set[str]) -> dict:
+    """Compare GGUF tensor names with the official Diffusers safetensors index."""
+    request = Request(OFFICIAL_INDEX_URL, headers={"User-Agent": "MiniMax-H3-LowVRAM-audit"})
+    try:
+        with urlopen(request, timeout=20) as response:
+            official = json.loads(response.read().decode("utf-8"))
+        weight_map = official["weight_map"]
+        official_names = set(weight_map)
+    except Exception as exc:
+        return {"status": "unavailable", "source": OFFICIAL_INDEX_URL, "error": str(exc)}
+
+    missing_from_gguf = sorted(official_names - gguf_names)
+    additional_in_gguf = sorted(gguf_names - official_names)
+    return {
+        "status": "compared",
+        "source": OFFICIAL_INDEX_URL,
+        "official_tensor_count": len(official_names),
+        "gguf_tensor_count": len(gguf_names),
+        "name_matches": len(official_names & gguf_names),
+        "missing_from_gguf": missing_from_gguf,
+        "additional_in_gguf": additional_in_gguf,
+        "count_delta_official_minus_gguf": len(official_names) - len(gguf_names),
+        "note": "Name-only comparison; does not establish shape equivalence or intentional pruning.",
+    }
 
 
 def main() -> None:
@@ -87,6 +118,8 @@ def main() -> None:
             "signature_groups": groups,
         })
 
+    official_comparison = compare_official_index({t["name"] for t in all_tensors})
+
     report = {
         "file": args.gguf.name,
         "file_bytes": args.gguf.stat().st_size,
@@ -96,6 +129,7 @@ def main() -> None:
         "global_tensors": globals_,
         "block_families": family_reports,
         "all_tensors": all_tensors,
+        "official_index_comparison": official_comparison,
     }
     report_path = args.report or Path("reports") / f"{args.gguf.stem}_audit.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,6 +146,7 @@ def main() -> None:
             for t in globals_
         ],
         "block_families": family_reports,
+        "official_index_comparison": official_comparison,
         "full_inventory_report": str(report_path),
     }
     print(json.dumps(summary, separators=(",", ":"), ensure_ascii=False))
