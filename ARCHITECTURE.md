@@ -1131,3 +1131,8 @@ The first full-stack synthetic-hidden-state run reached block 47 and failed the 
 Interpretation: this is a numerical/activation-stability failure in the synthetic stack test, not evidence that the target sequence exceeds VRAM/RAM. Because the initial hidden state is random synthetic data and does not come from the real video/audio patch projections, text encoder and token refiner, the failure does not establish that real H3 inference will diverge. It does mean the 50-block integration test has NOT passed and no end-to-end feasibility claim is justified.
 
 The test now emits stage-level diagnostics for attention branch output/gate, post-attention residual, gated FFN activation/output/gate, and post-FFN residual. It stops at the first non-finite stage and reports mean/max absolute values when magnitudes become large. Use this to locate the first unstable operation before changing arithmetic, adding clamps, changing precision, or relaxing checks. Preserve the exact 512x288 / 121-frame target.
+
+
+### Diagnostic console output adjustment
+
+The integrated 50-block test now runs in quiet mode: streamed Q4_K projection tile messages and per-chunk SDPA progress are suppressed. It prints one compact summary per completed block with block duration, activation magnitude, peak CUDA allocation and host/process memory. Stage-level diagnostics are emitted only when a tensor becomes non-finite or its maximum absolute value exceeds 10,000. Periodic memory trims remain enabled but silent. The shared development projection helper retains verbose output by default, so other individual component tests are unchanged.
