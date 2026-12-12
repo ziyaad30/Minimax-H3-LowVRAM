@@ -500,3 +500,17 @@ Next test increases the packed sequence to 512 tokens to measure attention/activ
 The temporary reference test is now configured for 512 packed tokens. Modality tags continue cycling video/text/audio, and the synthetic spatial position grid uses 32 columns. The same bounded Q4_K-to-FP32 host cache and real block-0 parameters are retained.
 
 Run `tools/test_block0_reference.py` in PyCharm. Monitor whether SDPA selects a viable CUDA path, peak VRAM, working set and total time. If it fails, capture the exact exception and memory figures; do not reduce model dimensions or silently fall back to a different attention algorithm.
+
+
+### Block-0 sequence scaling — 512 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=924
+H3 block-0 real-weight execution: PASS | seq=512 | modalities=video,text,audio | output=(512, 5376) | checksum=-1034605.322983 | peak_vram_mb=188.5
+Resident host FP32 projections=1.436 GiB
+```
+
+The 512-token real-weight block-0 execution completed in 1.6 seconds total. Peak CUDA allocation was 188.5 MiB, with the same 1.436 GiB active-block FP32 host projection cache. The test still uses deterministic synthetic packed inputs and proves only this isolated block path, not full-model generation.
+
+Next scaling target: 2048 mixed-modality tokens. This provides a stronger attention/activation scaling check while remaining a single-block test.
