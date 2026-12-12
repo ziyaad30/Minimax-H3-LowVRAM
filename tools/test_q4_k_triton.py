@@ -6,12 +6,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import sys
 import torch
 import torch.nn.functional as F
 from gguf import GGUFReader, GGMLQuantizationType
 from gguf.quants import Q4_K
 
 from test_q4_k import Q4_K_BLOCK_BYTES
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "studio" / "kernels"))
 from q4_k_triton import q4k_linear
 
 
