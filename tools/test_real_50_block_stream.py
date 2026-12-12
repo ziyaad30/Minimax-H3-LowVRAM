@@ -24,7 +24,6 @@ from management.settings import (
     DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_FPS, DEFAULT_FRAMES,
     VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT, TRANSFORMER_ROW_TILE,
     ATTENTION_QUERY_TILE, OUTPUT_HEAD_ROW_TILE, AUDIO_LATENT_RATE,
-    validate_model_paths,
 )
 from studio.text_encoder import encode_prompt, close_cached_encoder
 from studio.text_conditioning import refine_text_embeddings
