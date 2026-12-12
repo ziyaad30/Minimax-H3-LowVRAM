@@ -39,7 +39,12 @@ VIDEO_T = ((FRAMES - 5) // 17) * 5 + 2
 AUDIO_T = round(FRAMES / FPS * 40)
 LATENT_SHAPE = (VIDEO_T, HEIGHT // 16, WIDTH // 16)
 SEED = 20261212
-TIMESTEP_VIDEO, TIMESTEP_AUDIO = 0.37, 0.42
+# Common sigma point for this isolated block test; use the official FL2VA flow shift.
+SIGMA_VIDEO = 0.5
+SIGMA_SHIFT_VIDEO, SIGMA_SHIFT_AUDIO = 12.0, 3.0
+_BASE_SIGMA = SIGMA_VIDEO / (SIGMA_SHIFT_VIDEO + SIGMA_VIDEO * (1.0 - SIGMA_SHIFT_VIDEO))
+SIGMA_AUDIO = SIGMA_SHIFT_AUDIO * _BASE_SIGMA / (1.0 + (SIGMA_SHIFT_AUDIO - 1.0) * _BASE_SIGMA)
+TIMESTEP_VIDEO, TIMESTEP_AUDIO = 1.0 - SIGMA_VIDEO, 1.0 - SIGMA_AUDIO
 
 PROJECTIONS = {
     "attn.qkv_proj.weight": (3 * INNER, HIDDEN),
@@ -147,13 +152,17 @@ def build_modulations(tensors, packed: dict) -> tuple[torch.Tensor, ...]:
     )
     curve_v = interpolate_table(table, TIMESTEP_VIDEO)
     curve_a = interpolate_table(table, TIMESTEP_AUDIO)
-    mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
-    mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+    # Six contiguous parameter groups; each group has [video=0, text=1, audio=2].
+    # The pruned curve replaces the timestep MLP, so do not apply another SiLU.
+    mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(6, 3, HIDDEN)
+    mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(6, 3, HIDDEN)
     tags = packed["token_tags"].to("cuda")
     selected = torch.empty((packed["seq_len"], 6, HIDDEN), device="cuda", dtype=torch.float32)
-    selected[tags == 0] = mod_v[0]  # video
-    selected[tags == 1] = mod_v[1]  # text
-    selected[tags == 2] = mod_a[2]  # audio
+    video_rows, text_rows, audio_rows = tags == 0, tags == 1, tags == 2
+    for parameter_index in range(6):
+        selected[video_rows, parameter_index] = mod_v[parameter_index, 0]
+        selected[text_rows, parameter_index] = mod_v[parameter_index, 1]
+        selected[audio_rows, parameter_index] = mod_a[parameter_index, 2]
     del table, weight, bias, curve_v, curve_a, mod_v, mod_a, tags
     return selected.unbind(dim=1)
 
@@ -222,6 +231,14 @@ def main() -> None:
 
     x = hidden[0]
     del hidden
+    if not torch.isfinite(x).all().item():
+        raise FloatingPointError("Joint input embeddings contain NaN or Inf")
+    log(start, f"Input embedding diagnostics | rms={x.float().square().mean().sqrt().item():.5g} max_abs={x.abs().max().item():.5g}")
+    for label, tensor in (("AdaLN shift_msa", shift_a), ("AdaLN scale_msa", scale_a),
+                          ("AdaLN gate_msa", gate_a), ("AdaLN shift_mlp", shift_m),
+                          ("AdaLN scale_mlp", scale_m), ("AdaLN gate_mlp", gate_m)):
+        if not torch.isfinite(tensor).all().item():
+            raise FloatingPointError(f"{label} contains NaN or Inf")
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
 
