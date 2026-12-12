@@ -1020,3 +1020,28 @@ Actual tensors loaded:
 At normalized test timestep 0.370, interpolation and projection produced [3, 6, 5376] modulation values. The test split the six chunks and selected scale/shift/gate vectors for the 256 illustrative text rows, 404 stereo audio rows, and 4,608 video rows. All selected/modulated tensors were finite; checksum 0.00019959. This validates the compressed AdaLN tensor layout, interpolation, six-way split and modality indexing. It does not establish the actual per-modality timestep values used by inference, nor a complete block.
 
 Next gate: inspect the pinned VeOmni implementation's exact scheduler-to-DiT timestep plumbing, timestep normalization, video/audio packed segment tags, RoPE axes and positions. Do not invent a common timestep or infer RoPE coordinates from the sequence length. Then build a narrowly scoped real-tensor validation for those values before integrating into block-0. Continue at 512x288 / 121 frames; no resolution increase.
+
+## Exact inference timestep routing and multimodal RoPE — implementation inspected
+
+Inspected the pinned VeOmni MiniMax-H3 sources at commit `1f557cba23191bba15b28728f3e201e96083b3fa`:
+- `minimax_h3_core/flow_match_scheduler.py`
+- `minimax_h3_core/packed_sequence.py`
+- `minimax_h3_core/minimax_h3_dit.py`
+- `inference.py`
+
+Confirmed inference semantics:
+- Video scheduler shift is 12.0; audio scheduler shift is 3.0.
+- For each denoising iteration, the normalized model timesteps are `t_video = 1 - sigma_video[index]` and `t_audio = 1 - sigma_audio[index]`.
+- In plain T2VA with no keyframes/references, the full packed timestep vector starts as `t_video`; audio positions are overwritten with `t_audio`. Thus text and video rows use the video timestep; stereo audio rows use the audio timestep.
+- The vector is deduplicated with sorted `torch.unique`; each row's AdaLN selection index is `inverse_timestep_index * 3 + token_tag`.
+- Token tags: video=0, text=1, audio=2. Six AdaLN chunks are ordered shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp.
+- Plain no-keyframe packed layout is `[text | audio | video]` (the general builder supports `[text | condition | audio | video]`).
+- 3-axis RoPE uses temporal, height, width coordinates; each axis has 16 inverse frequencies. The three 16-wide axes are concatenated and duplicated, producing 96 rotary dimensions (partial RoPE within the 128-wide attention head).
+- Video temporal positions use the five-token span pattern `(1,4,4,4,4) * 5/3`; spatial coordinates use the square-area-normalized grids scaled by 32. Audio temporal positions begin at text length; stereo channels are separated by the first/last width-grid coordinates.
+- For the illustrative 256 text-token target, the packed rows remain 256 text + 404 audio + 4,608 video = 5,268. Actual text length and text token tags must come from the Qwen3-VL encoder at runtime.
+
+Added `tools/test_fl2va_timestep_rope.py`. It constructs the no-keyframe 512x288/121-frame metadata using the released formulas, builds 3-axis RoPE cos/sin, loads the actual GGUF rank-8 AdaLN table and block-0 projection, and validates separate video/audio scheduler timestep routing and combined modality/timestep selection across representative 2, 4, 8 and 16-step schedules. The script uses synthetic hidden states and an illustrative text length; it is not a transformer-block or generation test. Run it in PyCharm.
+
+Important distinction: the released full checkpoint's AdaLN path applies SiLU to the time embedding before its linear projection. The pruned GGUF table represents the already-SiLU-transformed time curve, so the rank-8 runtime must interpolate the table and project directly without applying a second SiLU. The earlier standalone rank-8 test passed this representation check at t=0.37.
+
+Next validation: run `tools/test_fl2va_timestep_rope.py`. If it passes, integrate these verified timestep indices, modulation order and RoPE positions into the real block-0 component test, preserving the same 512x288 target. Do not increase resolution.
