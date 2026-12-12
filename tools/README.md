@@ -12,9 +12,10 @@ These are temporary PyCharm-run verification scripts, not production modules.
 | `test_q4_k.py` | Independent Q4_K decoder parity reference. |
 | `test_q4_k_model.py` | Sampled real-GGUF Q4_K decoder parity. |
 | `test_q4_k_matmul.py` | Sampled real-GGUF Q4_K projection parity. |
+| `test_h3_hotpath.py` | Diagnostic benchmark for Q4_K row tiles and chunked-attention synchronization; no production imports. |
 
 Run these directly from PyCharm. The Q4_K model and matmul tests import the helper in `test_q4_k.py`.
 
 ## Housekeeping rule
 
-Keep this folder small. Remove one-off inspection scripts, completed benchmark scripts, superseded tests and invalid experiments after recording durable findings in `ARCHITECTURE.md`. Nothing in this folder may be imported or launched by the production application.
+Keep this folder small. Keep focused parity tests and the current hot-path benchmark; remove one-off inspection scripts, completed benchmark scripts, superseded tests and invalid experiments after recording durable findings in `ARCHITECTURE.md`. Nothing in this folder may be imported or launched by the production application.
