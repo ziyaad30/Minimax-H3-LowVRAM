@@ -446,3 +446,29 @@ Updated `tools/test_block0_reference.py`:
 - Retains the generic path for non-BF16 vector tensors.
 
 This corrects the loader rather than changing the expected model shape. The block-0 reference test has **not yet passed**; rerun it in PyCharm. The next run will also exercise the other BF16 norm vectors, so any additional storage-layout issue will be exposed before proceeding.
+
+
+### Block-0 real-weight execution — PASS
+
+The corrected `tools/test_block0_reference.py` completed all six phases successfully using the real GGUF block-0 parameters.
+
+User-run result:
+```text
+active-block decode_ms=1080
+H3 block-0 real-weight execution: PASS | seq=6 | modalities=video,text,audio | output=(6, 5376) | checksum=-12574.620167 | peak_vram_mb=42.2
+Resident host FP32 projections=1.436 GiB
+```
+
+Confirmed in this reference test:
+- Four real Q4_K projection matrices decoded into a resident FP32 host cache.
+- Real BF16 norm parameters and rank-8 AdaLN parameters loaded successfully.
+- Deterministic packed mixed-modality sequence containing video, text and audio tokens.
+- Block execution order: RMSNorm -> AdaLN -> QKV -> QK normalization -> RoPE -> scaled dot-product attention.
+- Gated SwiGLU FFN executed.
+- Output shape `(6, 5376)`, finite output and stable checksum.
+- Peak CUDA allocation reported as 42.2 MiB; projection weights remained in 1.436 GiB host FP32 cache.
+- Test allocations released at completion.
+
+Scope: this validates the implemented block-0 reference path on a tiny deterministic sequence. It does not yet establish full-model correctness, all 50 blocks, production sequence lengths, token-refiner/final-layer correctness, or end-to-end FL2VA generation.
+
+Next engineering milestone: validate the block implementation against an independent trusted reference where possible, then scale sequence length and modality layout while measuring attention memory, host working set, decode/cache costs and CUDA peak. Keep all temporary validation under `tools/`; do not make the final Studio app depend on these scripts.
