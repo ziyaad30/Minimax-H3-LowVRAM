@@ -81,9 +81,15 @@ def main() -> None:
 
     log(start, "3/4 Building packed sequence and real modality input projections")
     packed = build_packed_fl2va(text_len, LATENT_SHAPE, AUDIO_T, audio_channels=2)
-    if (packed["video_rows"], packed["audio_rows"]) != (4608, 404):
+    expected_video_rows = LATENT_SHAPE[0] * (HEIGHT // 32) * (WIDTH // 32)
+    expected_audio_rows = 2 * AUDIO_T
+    if (packed["video_rows"], packed["audio_rows"]) != (
+        expected_video_rows, expected_audio_rows
+    ):
         raise AssertionError(
-            f"Target row geometry mismatch: video={packed['video_rows']} audio={packed['audio_rows']}"
+            f"Target row geometry mismatch: "
+            f"video={packed['video_rows']} (expected {expected_video_rows}), "
+            f"audio={packed['audio_rows']} (expected {expected_audio_rows})"
         )
     generator = torch.Generator(device="cpu").manual_seed(SEED)
     video_latent = torch.randn((1, 24, *LATENT_SHAPE), generator=generator)
@@ -100,7 +106,11 @@ def main() -> None:
     seq = packed["seq_len"]
     if tuple(hidden.shape) != (1, seq, HIDDEN) or not bool(torch.isfinite(hidden).all()):
         raise AssertionError(f"Invalid joint embeddings: {tuple(hidden.shape)}")
-    log(start, f"Joint embeddings ready | text={text_len} audio=404 video=4608 seq={seq}")
+    log(
+        start,
+        f"Joint embeddings ready | text={text_len} "
+        f"audio={packed['audio_rows']} video={packed['video_rows']} seq={seq}",
+    )
 
     log(start, "4/4 Running production H3Transformer (50 streamed GGUF blocks)")
     torch.cuda.reset_peak_memory_stats()
@@ -152,13 +162,23 @@ def main() -> None:
         audio_count = packed["audio_rows"]
         audio_prediction = audio_all[:audio_count]
         video_prediction = video_all[audio_count:]
-        if tuple(audio_prediction.shape) != (404, 32):
-            raise AssertionError(f"Unexpected audio prediction: {tuple(audio_prediction.shape)}")
-        if tuple(video_prediction.shape) != (4608, 96):
-            raise AssertionError(f"Unexpected video prediction: {tuple(video_prediction.shape)}")
+        if tuple(audio_prediction.shape) != (expected_audio_rows, 32):
+            raise AssertionError(
+                f"Unexpected audio prediction: {tuple(audio_prediction.shape)} "
+                f"(expected {(expected_audio_rows, 32)})"
+            )
+        if tuple(video_prediction.shape) != (expected_video_rows, 96):
+            raise AssertionError(
+                f"Unexpected video prediction: {tuple(video_prediction.shape)} "
+                f"(expected {(expected_video_rows, 96)})"
+            )
         if not bool(torch.isfinite(audio_prediction).all() and torch.isfinite(video_prediction).all()):
             raise FloatingPointError("Final heads produced NaN/Inf")
-        log(start, f"FINAL HEADS PASS | audio={tuple(audio_prediction.shape)} video={tuple(video_prediction.shape)}")
+        log(
+            start,
+            f"FINAL HEADS PASS | audio={tuple(audio_prediction.shape)} "
+            f"video={tuple(video_prediction.shape)}",
+        )
     finally:
         heads.close()
 
