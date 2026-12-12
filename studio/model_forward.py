@@ -132,12 +132,21 @@ class H3ModelForward:
             video_projection=self.video_projection,
             audio_projection=self.audio_projection,
         )
+        def report_step_progress(event: dict):
+            if self.progress_callback is None:
+                return None
+            enriched = dict(event)
+            if event.get("stage") in ("transformer_block", "memory_trim"):
+                enriched["step"] = int(step_index) + 1
+                enriched["steps"] = int(total_steps)
+            return self.progress_callback(enriched)
+
         hidden_out = self.transformer.forward(
             hidden,
             self.packed,
             sigma_video=float(sigma_video),
             sigma_audio=float(sigma_audio),
-            progress_callback=self.progress_callback,
+            progress_callback=report_step_progress if self.progress_callback else None,
         )
         del hidden
 
