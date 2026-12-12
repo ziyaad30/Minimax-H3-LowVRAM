@@ -967,3 +967,13 @@ Measured:
 This confirms that the real block-0 QKV weights and Q/K norm weights can feed the full attention operation at the target sequence length within the GTX 1650's VRAM budget. It is still a component test: hidden states are synthetic, and multimodal RoPE, real FL2VA token ordering, attention output projection, FFN, full DiT residual/AdaLN semantics, denoising, conditioning, VAE, and generated media remain untested.
 
 Next engineering gate: extend the real-weight component test through block 0's attention output projection and both FFN projections, preserving bounded Q4_K row-tile decoding and the 512x288 / 5,268-row workload. Do not increase resolution or frame count. Keep the result explicitly labeled as a synthetic-hidden-state block computation until the exact RoPE and packed-modality path is validated.
+
+## Next test: real block-0 projections, attention output, and FFN
+
+Added `tools/test_real_block0_components.py`. Run it in PyCharm at the same 512x288 / 121-frame / 5,268-row workload.
+
+This test extends the successful real-QKV/attention test by loading all four block-0 Q4_K projection matrices (QKV, attention output, MLP FC1, MLP FC2) and the real BF16 norm vectors. It performs bounded 512-row weight decoding, chunked SDPA at query chunk 128, the attention output projection, and both FFN projections with the SiLU-gated activation. Projection outputs are stored in FP16 to keep activation residency bounded; residual hidden state and dense linear computation are FP32.
+
+Important limitations are printed by the test and must remain explicit: hidden states are synthetic; AdaLN modulation is not applied; multimodal RoPE and exact FL2VA packed positions are not applied; timestep conditioning, denoising, VAEs, and media generation are absent. Therefore a pass validates a larger real-weight component workload and its memory footprint, not an architecturally complete DiT block.
+
+The next result should be used to decide whether the real projection/attention/FFN working set remains safe on 4 GB VRAM. Keep resolution and frame count unchanged. Do not start a 50-block or denoising test based solely on this component pass.
