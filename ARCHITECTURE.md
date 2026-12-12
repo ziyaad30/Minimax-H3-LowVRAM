@@ -1007,3 +1007,16 @@ The pinned VeOmni MiniMax-H3 DiT source defines the six per-modality modulation 
 Added `tools/test_real_adaln_rank8.py` to validate the actual GGUF table, block-0 rank-8 weight/bias, table interpolation, six-way reshape, and modality-indexed scale/shift/gate selection at the fixed 512x288 / 121-frame / 5,268-row target. Run it in PyCharm. It uses a synthetic normalized timestep (0.37) and synthetic hidden states; it does not validate scheduler-specific per-modality timesteps or run a full DiT block. A correction was made before use so the raw GGUF projection payload is reshaped directly into its logical PyTorch [out_features, 8] layout (GGUF metadata dimensions are reversed). The script must pass before AdaLN is integrated into the block-0 component test.
 
 Keep the target resolution and duration unchanged. The real block-0 component test above remains a synthetic-hidden-state computation and must not be treated as a faithful transformer block until AdaLN, 3-axis multimodal RoPE, packed token positions, and actual per-modality timestep handling are validated.
+
+## Real GGUF rank-8 AdaLN validation — passed
+
+User ran `tools/test_real_adaln_rank8.py` on the GTX 1650 at 512x288 / 121 frames / 5,268 packed rows.
+
+Actual tensors loaded:
+- `adaln_t_table`: [1025, 8]
+- `blocks.0.adaln_proj.linear.weight`: logical [96768, 8]
+- `blocks.0.adaln_proj.linear.bias`: [96768]
+
+At normalized test timestep 0.370, interpolation and projection produced [3, 6, 5376] modulation values. The test split the six chunks and selected scale/shift/gate vectors for the 256 illustrative text rows, 404 stereo audio rows, and 4,608 video rows. All selected/modulated tensors were finite; checksum 0.00019959. This validates the compressed AdaLN tensor layout, interpolation, six-way split and modality indexing. It does not establish the actual per-modality timestep values used by inference, nor a complete block.
+
+Next gate: inspect the pinned VeOmni implementation's exact scheduler-to-DiT timestep plumbing, timestep normalization, video/audio packed segment tags, RoPE axes and positions. Do not invent a common timestep or infer RoPE coordinates from the sequence length. Then build a narrowly scoped real-tensor validation for those values before integrating into block-0. Continue at 512x288 / 121 frames; no resolution increase.
