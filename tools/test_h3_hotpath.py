@@ -110,7 +110,7 @@ def benchmark_attention(args: argparse.Namespace) -> None:
     k = torch.randn_like(q)
     v = torch.randn_like(q)
     print(f"Chunked SDPA | sequence={args.sequence} | heads=56 | head_dim=128")
-    for tile in (64, 128, 256, 512):
+    for tile in (64, 128, 256):
         for sync in (True, False):
             samples = []
             for _ in range(args.repeats):
@@ -123,7 +123,7 @@ def benchmark_attention(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tokens", type=int, default=128)
-    parser.add_argument("--sequence", type=int, default=1024)
+    parser.add_argument("--sequence", type=int, default=512)
     parser.add_argument("--rows", type=int, default=256)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
