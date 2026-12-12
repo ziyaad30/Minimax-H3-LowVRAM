@@ -1156,3 +1156,16 @@ Next diagnostic: rerun the integrated 50-block synthetic test with the new compa
 ## 2026-12-12 — Correct FL2VA QKV projection layout
 
 A review of the pinned VeOmni MiniMax-H3 FL2VA implementation exposed a correctness bug in the temporary integrated block test. The reference reshapes the QKV projection as `[sequence, heads, 3, head_dim]` and selects Q/K/V on axis 2. The test incorrectly split the final projection dimension into three contiguous `[all-Q | all-K | all-V]` sections. This scrambled head-wise QKV data and invalidated the previous integrated 50-block activation-growth results. The temporary test now uses the reference interleaved-head layout. Previous RMS-growth/failure measurements must not be used to judge model stability. Re-run the corrected test before drawing further conclusions. This correction is specifically verified against the FL2VA video/audio DiT attention implementation, not H3-Image.
+
+
+## 2026-12-12 — Single-block FL2VA reference-equation gate
+
+Added temporary PyCharm test `tools/test_fl2va_block_reference.py`. It is deliberately separate from the 50-block synthetic stack test. At the fixed 512x288 / 5,268-row workload it:
+- Loads actual block-0 FL2VA Q4_K projection tensors, BF16 norm vectors, and the pruned rank-8 AdaLN tensors.
+- Compares each tiled Q4_K projection against a canonical full-matrix Q4_K dequantization followed by one PyTorch linear operation, using the same input and output dtype.
+- Executes exactly one block in the released FL2VA order: RMSNorm, scale/shift, interleaved `[tokens, heads, QKV, head_dim]` projection layout, Q/K norm, partial RoPE, attention, output projection, gated residual, gated SiLU MLP, and gated residual.
+- Stops on projection mismatch or non-finite output and reports concise per-projection parity metrics.
+
+This is an implementation-conformance test for the local streaming projections and the reference block equations. Its hidden input is normalized synthetic data; it does NOT establish rank-8 AdaLN conversion parity against an unpruned checkpoint, real encoder/token-refiner/patch embedding correctness, or 50-block inference stability. Do not use it to claim those milestones. Run in PyCharm: `tools/test_fl2va_block_reference.py`.
+
+The earlier 50-block synthetic-stack test is not the current validation gate. Do not ask the user to rerun it while the one-block reference-equation gate is being established.
