@@ -430,3 +430,19 @@ Run this file in PyCharm to perform the first actual block-0 execution using the
 **Scope and limitations:** this is a small-sequence real-weight smoke test (6 packed rows), not a comparison against a full BF16 Diffusers checkpoint and not yet a full independent numerical parity proof. It validates that the real GGUF tensors can be assembled into the documented block operations and produce finite outputs. It does not test token refinement, top-level input packing, the 50-block loop, final output heads, VAE, or generation. If it fails, preserve the concise error and stop before implementing the next layer.
 
 The official reference is Hugging Face Diffusers `transformer_minimax_h3.py` (Apache-2.0); an independent TurboDiffusion implementation is used as a structural cross-check. The GGUF rank-8 AdaLN path remains sourced from the previously audited pruning conversion and must not be replaced with the original full time-embedding MLP.
+
+
+### Block-0 reference test — BF16 loader correction
+
+The first run decoded all four block-0 Q4_K matrices successfully (1.181 s; 1.436 GiB resident FP32 cache), then stopped while loading `blocks.0.norm1.weight`. The loader reported 10,752 elements where 5,376 were expected.
+
+Diagnosis: gguf-py exposes BF16 tensor payloads as raw uint8 storage in this reader path. The previous helper counted each byte as a value, doubling the apparent element count. The tensor shape itself is consistent with the audited 5,376-element RMSNorm vector.
+
+Updated `tools/test_block0_reference.py`:
+- Detects BF16 tensors explicitly.
+- Reinterprets pairs of little-endian bytes as uint16 BF16 bit patterns.
+- Uses a PyTorch BF16 view and converts the values to FP32 on CUDA.
+- Checks the decoded BF16 element count before returning.
+- Retains the generic path for non-BF16 vector tensors.
+
+This corrects the loader rather than changing the expected model shape. The block-0 reference test has **not yet passed**; rerun it in PyCharm. The next run will also exercise the other BF16 norm vectors, so any additional storage-layout issue will be exposed before proceeding.
