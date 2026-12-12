@@ -1224,3 +1224,15 @@ Reference: VeOmni pinned to `1f557cba23191bba15b28728f3e201e96083b3fa`, files `m
 - `studio/packing.py` currently supports T2VA assembly (no keyframe condition rows). FL2VA keyframe position metadata is represented by the builder, but actual keyframe latent insertion remains a separate next step.
 - Synthetic geometry test uses latent shape (32,18,32), audio_t=202, and 17 text tokens. These are test shapes, not proof that the video VAE maps 121 source frames to exactly 32 latent frames. The 121-frame VAE temporal compatibility must be verified against the actual video VAE before end-to-end generation.
 - This is input-row/metadata validation only; no DiT block or denoising step is claimed.
+
+
+
+## FL2VA real input projections — implementation added, pending local test
+
+The local GGUF metadata confirms both modality patch projections are F32:
+- `video_patch_proj.weight`: GGUF shape (96, 5376), logical PyTorch [5376, 96]; bias [5376].
+- `audio_patch_proj.weight`: GGUF shape (32, 5376), logical PyTorch [5376, 32]; bias [5376].
+
+Added `load_fl2va_input_projections` in `studio/packing.py`. It reads only these four small F32 tensors, reshapes their payloads into logical PyTorch [out,in] layout, and loads two FP32 linear modules. The existing `assemble_joint_embeddings` now has a compatible loader for the real GGUF projections; it patchifies video latents, packs audio latents, projects each modality, and scatters text/audio/video rows into the established packed sequence.
+
+Added `tools/test_fl2va_input_projections.py`. It uses small synthetic latent tensors and the actual GGUF projection weights to verify finite projected rows, modality shapes, text-row preservation and packed output shape. This does not validate VAE latents, 121-frame temporal mapping, exact RoPE application, transformer blocks or generation. The test intentionally uses a small sequence to isolate input projections.
