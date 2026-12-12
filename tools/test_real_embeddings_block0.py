@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Run FL2VA block 0 on real text conditioning + real patch projections.
+
+Text comes from the standalone Qwen3-VL/ClipProj encoder and both checkpoint
+token refiners. Video/audio latents are seeded synthetic tensors at the
+512x288, 121-frame target geometry. Block-0 weights, rank-8 AdaLN and RoPE
+come from the real FL2VA GGUF. This is not a VAE or generation test.
+"""
+from __future__ import annotations
+
+import gc
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from gguf import GGUFReader, GGMLQuantizationType
+from gguf.quants import Q4_K
+
+from studio.text_encoder import encode_prompt, close_cached_encoder
+from studio.text_conditioning import refine_text_embeddings
+from studio.packing import build_packed_fl2va, assemble_joint_embeddings, load_fl2va_input_projections
+
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = Path(r"C:\Users\User\PycharmProjects\pythonProject\models")
+MODEL_PATH = MODELS / "diffusion_models" / "minimax_h3_fl2va_pruned-Q4_K.gguf"
+QWEN_PATH = MODELS / "text_encoders" / "Qwen3VL-4B-Instruct-Q4_K_M.gguf"
+CLIP_PATH = MODELS / "clip_projections" / "mmh3-4b-ClipProj-v3.1.safetensors"
+
+PROMPT = "A cinematic wide shot of a coastal city at sunrise, waves moving along the shore."
+FRAMES, FPS, HEIGHT, WIDTH = 121, 24, 288, 512
+HIDDEN, HEADS, HEAD_DIM, FFN = 5376, 56, 128, 14336
+INNER = HEADS * HEAD_DIM
+RANK = 8
+ROW_TILE, QUERY_TILE = 512, 128
+VIDEO_T = ((FRAMES - 5) // 17) * 5 + 2
+AUDIO_T = round(FRAMES / FPS * 40)
+LATENT_SHAPE = (VIDEO_T, HEIGHT // 16, WIDTH // 16)
+SEED = 20261212
+TIMESTEP_VIDEO, TIMESTEP_AUDIO = 0.37, 0.42
+
+PROJECTIONS = {
+    "attn.qkv_proj.weight": (3 * INNER, HIDDEN),
+    "attn.out_proj.weight": (HIDDEN, INNER),
+    "mlp.fc1.weight": (2 * FFN, HIDDEN),
+    "mlp.fc2.weight": (HIDDEN, FFN),
+}
+
+
+def log(start: float, message: str) -> None:
+    print(f"[{time.perf_counter()-start:6.1f}s] {message}", flush=True)
+
+
+def read_float_tensor(tensor, shape: tuple[int, ...], name: str) -> torch.Tensor:
+    raw = np.asarray(tensor.data)
+    if raw.dtype == np.uint8:
+        values = raw.reshape(-1).view("<f2").astype(np.float32)
+    elif raw.dtype == np.uint16:
+        values = raw.reshape(-1).view("<f2").astype(np.float32)
+    elif raw.dtype in (np.float16, np.float32):
+        values = raw.astype(np.float32, copy=False)
+    else:
+        raise TypeError(f"{name}: unsupported GGUF storage {raw.dtype}")
+    if values.size != math.prod(shape):
+        raise ValueError(f"{name}: expected {shape}, got {values.size} values")
+    return torch.from_numpy(np.array(values.reshape(shape), dtype=np.float32, copy=True)).cuda()
+
+
+def read_bf16_vector(tensor, size: int, name: str) -> torch.Tensor:
+    raw = np.asarray(tensor.data)
+    if raw.dtype == np.uint8:
+        bits = raw.reshape(-1).view("<u2").copy()
+    elif raw.dtype == np.uint16:
+        bits = raw.reshape(-1).astype("<u2", copy=True)
+    else:
+        raise TypeError(f"{name}: expected BF16 storage, got {raw.dtype}")
+    if bits.size != size:
+        raise ValueError(f"{name}: expected {size}, got {bits.size}")
+    return torch.from_numpy(bits).view(torch.bfloat16).to("cuda", dtype=torch.float32)
+
+
+def rms_norm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    return x * torch.rsqrt(x.float().square().mean(dim=-1, keepdim=True) + 1e-5) * weight
+
+
+def project_stream(x: torch.Tensor, raw: np.ndarray, out_features: int,
+                   in_features: int, name: str, start: float) -> torch.Tensor:
+    if x.ndim != 2 or x.shape[1] != in_features or in_features % 256:
+        raise ValueError(f"{name}: invalid activation shape {tuple(x.shape)}")
+    blocks_per_row = in_features // 256
+    expected = (out_features * blocks_per_row, 144)
+    if raw.shape != expected:
+        raise ValueError(f"{name}: expected Q4_K payload {expected}, got {raw.shape}")
+    output = torch.empty((x.shape[0], out_features), device="cuda", dtype=torch.float16)
+    total = math.ceil(out_features / ROW_TILE)
+    for tile_id, row0 in enumerate(range(0, out_features, ROW_TILE), 1):
+        row1 = min(row0 + ROW_TILE, out_features)
+        b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
+        decoded = Q4_K.dequantize_blocks(raw[b0:b1])
+        matrix = np.asarray(decoded, dtype=np.float32).reshape(row1-row0, in_features)
+        weight = torch.from_numpy(matrix.copy()).to("cuda")
+        result = F.linear(x.float(), weight)
+        output[:, row0:row1].copy_(result.to(torch.float16))
+        del decoded, matrix, weight, result
+        if tile_id == total:
+            torch.cuda.synchronize()
+            log(start, f"{name} complete | tiles={total} CUDA={torch.cuda.memory_allocated()/2**20:.0f}MiB")
+    return output
+
+
+def make_rope(position_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    pos = position_ids.to(device="cuda", dtype=torch.float32)
+    steps = torch.arange(16, dtype=torch.float32, device="cuda")
+    inv_freq = 1.0 / (10000.0 ** (steps / 16.0))
+    per_axis = pos.unsqueeze(-1) * inv_freq.view(1, 1, -1)
+    t_freq, h_freq, w_freq = per_axis.unbind(dim=1)
+    half = torch.cat((t_freq, h_freq, w_freq), dim=-1)
+    frequencies = torch.cat((half, half), dim=-1)
+    return torch.cos(frequencies), torch.sin(frequencies)
+
+
+def apply_partial_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    rotary_dim = cos.shape[-1]
+    rotated, passed = x[..., :rotary_dim], x[..., rotary_dim:]
+    cos = cos.to(dtype=x.dtype).unsqueeze(1)
+    sin = sin.to(dtype=x.dtype).unsqueeze(1)
+    first, second = rotated.chunk(2, dim=-1)
+    rotate_half = torch.cat((-second, first), dim=-1)
+    return torch.cat((rotated * cos + rotate_half * sin, passed), dim=-1)
+
+
+def interpolate_table(table: torch.Tensor, timestep: float) -> torch.Tensor:
+    coordinate = timestep * (table.shape[0] - 1)
+    lower = min(int(math.floor(coordinate)), table.shape[0] - 2)
+    return torch.lerp(table[lower], table[lower + 1], coordinate - lower)
+
+
+def build_modulations(tensors, packed: dict) -> tuple[torch.Tensor, ...]:
+    table = read_float_tensor(tensors["adaln_t_table"], (1025, RANK), "adaln_t_table")
+    weight = read_float_tensor(
+        tensors["blocks.0.adaln_proj.linear.weight"], (18 * HIDDEN, RANK), "block-0 AdaLN weight"
+    )
+    bias = read_float_tensor(
+        tensors["blocks.0.adaln_proj.linear.bias"], (18 * HIDDEN,), "block-0 AdaLN bias"
+    )
+    curve_v = interpolate_table(table, TIMESTEP_VIDEO)
+    curve_a = interpolate_table(table, TIMESTEP_AUDIO)
+    mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+    mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+    tags = packed["token_tags"].to("cuda")
+    selected = torch.empty((packed["seq_len"], 6, HIDDEN), device="cuda", dtype=torch.float32)
+    selected[tags == 0] = mod_v[0]  # video
+    selected[tags == 1] = mod_v[1]  # text
+    selected[tags == 2] = mod_a[2]  # audio
+    del table, weight, bias, curve_v, curve_a, mod_v, mod_a, tags
+    return selected.unbind(dim=1)
+
+
+@torch.inference_mode()
+def main() -> None:
+    start = time.perf_counter()
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA is required")
+    for path in (MODEL_PATH, QWEN_PATH, CLIP_PATH):
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.manual_seed(SEED)
+    np.random.seed(SEED)
+    log(start, f"GPU={torch.cuda.get_device_name(0)} | target={WIDTH}x{HEIGHT} | frames={FRAMES}")
+
+    log(start, "1/4 Encoding prompt with Qwen3-VL + ClipProj; encoder unloads after encoding")
+    text_states = encode_prompt(PROMPT, QWEN_PATH, CLIP_PATH, unload_after_encode=True, n_gpu_layers=-1)
+    close_cached_encoder()
+    log(start, f"Qwen/ClipProj output={tuple(text_states.shape)}")
+
+    log(start, "2/4 Applying real GGUF condition_proj + both token refiners")
+    text_embeddings = refine_text_embeddings(text_states, MODEL_PATH, device="cuda")
+    text_len = int(text_embeddings.shape[1])
+    log(start, f"Refined text rows={text_len}")
+
+    log(start, "3/4 Building target geometry and projecting synthetic VAE-shaped latents")
+    packed = build_packed_fl2va(text_len, LATENT_SHAPE, AUDIO_T, audio_channels=2)
+    if (packed["video_rows"], packed["audio_rows"]) != (4608, 404):
+        raise AssertionError(f"Target row geometry mismatch: video={packed['video_rows']} audio={packed['audio_rows']}")
+    video_latent = torch.randn((1, 24, *LATENT_SHAPE), dtype=torch.float32)
+    audio_latent = torch.randn((2, 32, AUDIO_T), dtype=torch.float32)
+    video_proj, audio_proj = load_fl2va_input_projections(str(MODEL_PATH), device="cuda")
+    hidden = assemble_joint_embeddings(
+        text_embeddings, video_latent, audio_latent, packed,
+        video_projection=video_proj, audio_projection=audio_proj,
+    )
+    del text_embeddings, text_states, video_latent, audio_latent, video_proj, audio_proj
+    gc.collect()
+    torch.cuda.empty_cache()
+    seq = packed["seq_len"]
+    if hidden.shape != (1, seq, HIDDEN) or not torch.isfinite(hidden).all().item():
+        raise AssertionError(f"Invalid joint embeddings: {tuple(hidden.shape)}")
+    log(start, f"Joint embeddings ready | text={text_len} audio=404 video=4608 seq={seq}")
+
+    log(start, "4/4 Running reference-order transformer block 0 with real weights/AdaLN/RoPE")
+    reader = GGUFReader(str(MODEL_PATH), mode="r")
+    tensors = {t.name: t for t in reader.tensors}
+    raw_weights = {}
+    for suffix, (out_dim, in_dim) in PROJECTIONS.items():
+        name = f"blocks.0.{suffix}"
+        tensor = tensors.get(name)
+        if tensor is None or tensor.tensor_type != GGMLQuantizationType.Q4_K:
+            raise TypeError(f"Missing/non-Q4_K tensor: {name}")
+        raw_weights[suffix] = np.asarray(tensor.data).reshape(-1, 144)
+
+    norm1 = read_bf16_vector(tensors["blocks.0.norm1.weight"], HIDDEN, "norm1")
+    norm2 = read_bf16_vector(tensors["blocks.0.norm2.weight"], HIDDEN, "norm2")
+    q_norm = read_bf16_vector(tensors["blocks.0.attn.q_norm.weight"], HEAD_DIM, "q_norm")
+    k_norm = read_bf16_vector(tensors["blocks.0.attn.k_norm.weight"], HEAD_DIM, "k_norm")
+    shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = build_modulations(tensors, packed)
+    rope_cos, rope_sin = make_rope(packed["position_ids"][0])
+    if rope_cos.shape != (seq, 96):
+        raise AssertionError(f"Unexpected RoPE shape: {tuple(rope_cos.shape)}")
+
+    x = hidden[0]
+    del hidden
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+
+    normalized = rms_norm(x, norm1)
+    attn_input = normalized * (1.0 + scale_a) + shift_a
+    qkv = project_stream(attn_input, raw_weights["attn.qkv_proj.weight"], 3 * INNER, HIDDEN, "QKV", start)
+    del normalized, attn_input
+    qkv = qkv.reshape(seq, HEADS, 3, HEAD_DIM)
+    q = rms_norm(qkv[:, :, 0, :].float(), q_norm).half()
+    k = rms_norm(qkv[:, :, 1, :].float(), k_norm).half()
+    v = qkv[:, :, 2, :].half()
+    del qkv
+    q = apply_partial_rope(q, rope_cos, rope_sin)
+    k = apply_partial_rope(k, rope_cos, rope_sin)
+    q, k, v = (z.permute(1, 0, 2).unsqueeze(0) for z in (q, k, v))
+    attended = torch.empty_like(q)
+    chunks = math.ceil(seq / QUERY_TILE)
+    for i, q0 in enumerate(range(0, seq, QUERY_TILE), 1):
+        q1 = min(q0 + QUERY_TILE, seq)
+        attended[:, :, q0:q1] = F.scaled_dot_product_attention(
+            q[:, :, q0:q1], k, v, dropout_p=0.0, is_causal=False,
+            scale=HEAD_DIM ** -0.5,
+        )
+        if i % 8 == 0 or i == chunks:
+            torch.cuda.synchronize()
+            log(start, f"Attention chunk={i}/{chunks} CUDA={torch.cuda.memory_allocated()/2**20:.0f}MiB")
+    attended = attended.squeeze(0).transpose(0, 1).reshape(seq, INNER)
+    del q, k, v
+    attn_out = project_stream(attended, raw_weights["attn.out_proj.weight"], HIDDEN, INNER, "attention output", start)
+    del attended
+    x = x + gate_a * attn_out.float()
+    del attn_out
+
+    normalized = rms_norm(x, norm2)
+    mlp_input = normalized * (1.0 + scale_m) + shift_m
+    del normalized
+    fc1 = project_stream(mlp_input, raw_weights["mlp.fc1.weight"], 2 * FFN, HIDDEN, "MLP-FC1", start)
+    del mlp_input
+    gate, up = fc1.chunk(2, dim=-1)
+    mlp_hidden = (F.silu(gate.float()) * up.float()).half()
+    del fc1, gate, up
+    ff_out = project_stream(mlp_hidden, raw_weights["mlp.fc2.weight"], HIDDEN, FFN, "MLP-FC2", start)
+    del mlp_hidden
+    output = x + gate_m * ff_out.float()
+    del x, ff_out
+    torch.cuda.synchronize()
+    if not torch.isfinite(output).all().item():
+        raise FloatingPointError("Block-0 output contains NaN or Inf")
+    peak = torch.cuda.max_memory_allocated() / 2**20
+    rms = output.float().square().mean().sqrt().item()
+    log(start, f"REAL-EMBEDDINGS BLOCK-0 PASS | output={tuple(output.shape)} rms={rms:.5g} peak_cuda={peak:.0f}MiB")
+    print(
+        f"RESULT text_tokens={text_len} audio_rows=404 video_rows=4608 seq={seq} "
+        f"real_text=PASS real_patch_projections=PASS real_block0=PASS "
+        f"peak_cuda_mb={peak:.1f} elapsed_s={time.perf_counter()-start:.1f}",
+        flush=True,
+    )
+    print(
+        "LIMIT: video/audio latent values are synthetic; no VAE, 50-block denoising, "
+        "final output heads, decoder or media generation has run.",
+        flush=True,
+    )
+    del output, raw_weights, tensors, reader
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+if __name__ == "__main__":
+    main()
