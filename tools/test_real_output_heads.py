@@ -53,7 +53,7 @@ def main() -> None:
         tensor = tensors[name]
         print(
             f"TENSOR {name} | type={str(tensor.tensor_type)} "
-            f"dims={tuple(int(x) for x in tensor.dims)}",
+            f"dims={tuple(int(x) for x in tensor.shape)}",
             flush=True,
         )
     del tensors, reader
