@@ -18,6 +18,8 @@ from ctypes import (
 from pathlib import Path
 from typing import Callable
 
+from .adaln_cache import AdaLNPlanCache
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -26,6 +28,7 @@ from gguf.quants import Q4_K
 
 from management.settings import (
     TRANSFORMER_ROW_TILE, ATTENTION_QUERY_TILE, TRANSFORMER_CLEANUP_INTERVAL,
+    ADALN_CACHE_MAX_MIB,
 )
 
 HIDDEN = 5376
@@ -39,6 +42,7 @@ RANK = 8
 DEFAULT_ROW_TILE = TRANSFORMER_ROW_TILE
 DEFAULT_QUERY_TILE = ATTENTION_QUERY_TILE
 NORM_EPS = 1e-5
+_ADALN_PLAN_CACHE = AdaLNPlanCache(ADALN_CACHE_MAX_MIB * 2**20)
 
 
 class _PROCESS_MEMORY_COUNTERS_EX(Structure):
@@ -277,18 +281,26 @@ def _block_modulations(
     block_index: int,
     timestep_video: float,
     timestep_audio: float,
+    cache_key: tuple,
 ) -> tuple[torch.Tensor, ...]:
-    prefix = f"blocks.{block_index}.adaln_proj.linear"
-    weight = _read_fp16_or_fp32(
-        tensors[prefix + ".weight"], (18 * HIDDEN, RANK), prefix + ".weight"
-    )
-    bias = _read_fp16_or_fp32(
-        tensors[prefix + ".bias"], (18 * HIDDEN,), prefix + ".bias"
-    )
-    curve_v = _interpolate_table(table, timestep_video)
-    curve_a = _interpolate_table(table, timestep_audio)
-    mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
-    mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+    cached = _ADALN_PLAN_CACHE.get(cache_key, block_index)
+    if cached is not None:
+        mod_v, mod_a = cached.unbind(dim=0)
+        del cached
+    else:
+        prefix = f"blocks.{block_index}.adaln_proj.linear"
+        weight = _read_fp16_or_fp32(
+            tensors[prefix + ".weight"], (18 * HIDDEN, RANK), prefix + ".weight"
+        )
+        bias = _read_fp16_or_fp32(
+            tensors[prefix + ".bias"], (18 * HIDDEN,), prefix + ".bias"
+        )
+        curve_v = _interpolate_table(table, timestep_video)
+        curve_a = _interpolate_table(table, timestep_audio)
+        mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+        mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+        _ADALN_PLAN_CACHE.put(cache_key, block_index, mod_v, mod_a)
+        del weight, bias, curve_v, curve_a
 
     tags = token_tags.to("cuda")
     selected = torch.empty(
@@ -300,7 +312,7 @@ def _block_modulations(
         selected[text_rows, parameter_index] = mod_v[1, parameter_index]
         selected[audio_rows, parameter_index] = mod_a[2, parameter_index]
     result = selected.unbind(dim=1)
-    del weight, bias, curve_v, curve_a, mod_v, mod_a, tags, selected
+    del mod_v, mod_a, tags, selected
     return result
 
 
@@ -404,6 +416,13 @@ class H3Transformer:
         rope_cos, rope_sin = _make_rope(position_ids)
         timestep_video = 1.0 - float(sigma_video)
         timestep_audio = 1.0 - float(sigma_audio)
+        stat = self.path.stat()
+        adaln_cache_key = (
+            str(self.path.resolve()), stat.st_size, stat.st_mtime_ns,
+            timestep_video.hex(), timestep_audio.hex(),
+            bool(torch.backends.cuda.matmul.allow_tf32),
+            torch.get_float32_matmul_precision(),
+        )
         token_tags = packed["token_tags"]
         total_start = time.perf_counter()
 
@@ -423,7 +442,7 @@ class H3Transformer:
             k_norm = _read_bf16_vector(self.tensors[prefix + "attn.k_norm.weight"], HEAD_DIM, "k_norm")
             shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = _block_modulations(
                 self.tensors, self.adaln_table, token_tags, block_index,
-                timestep_video, timestep_audio,
+                timestep_video, timestep_audio, adaln_cache_key,
             )
 
             normalized = _rms_norm(x, norm1)
