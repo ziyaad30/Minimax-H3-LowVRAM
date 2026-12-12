@@ -134,5 +134,6 @@ __all__ = [
     "AUDIO_FLOW_SHIFT", "AUDIO_SAMPLE_RATE", "AUDIO_LATENT_RATE",
     "TRANSFORMER_ROW_TILE", "ATTENTION_QUERY_TILE",
     "TRANSFORMER_CLEANUP_INTERVAL", "OUTPUT_HEAD_ROW_TILE",
+    "TRANSFORMER_CUBLASLT_PROJECTIONS",
     "validate_steps", "validate_sampler", "validate_model_paths",
 ]
