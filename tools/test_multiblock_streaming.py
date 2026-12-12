@@ -27,7 +27,7 @@ MODEL_PATH = Path(
 BLOCK_IDS = (0, 1, 2, 3)
 SEQUENCE_LENGTH = 4096
 ROW_CHUNK = 512
-DECODE_WORKERS = 2
+DECODE_WORKERS = 1
 MAX_PENDING = DECODE_WORKERS
 HIDDEN_SIZE = 5376
 ATTENTION_HEADS = 56
@@ -85,28 +85,17 @@ def decode_numpy_q4k(raw: np.ndarray) -> np.ndarray:
     return ((d * scales * qs) - (dmin * mins)).reshape(n, 256)
 
 
-def decode_matrix(raw: np.ndarray, out_features: int, in_features: int) -> np.ndarray:
+def validate_q4k_matrix(raw: np.ndarray, out_features: int, in_features: int) -> None:
     blocks_per_row = in_features // 256
     if in_features % 256 or raw.shape != (out_features * blocks_per_row, 144):
         raise ValueError(f"Unexpected Q4_K matrix payload: {raw.shape}")
-    output = np.empty((out_features, in_features), dtype=np.float32)
-    pending = deque()
-    next_row = 0
 
-    def work(row_start: int, row_end: int):
-        start, end = row_start * blocks_per_row, row_end * blocks_per_row
-        return row_start, row_end, decode_numpy_q4k(raw[start:end])
 
-    with ThreadPoolExecutor(max_workers=DECODE_WORKERS) as pool:
-        while next_row < out_features or pending:
-            while next_row < out_features and len(pending) < MAX_PENDING:
-                row_end = min(next_row + ROW_CHUNK, out_features)
-                pending.append(pool.submit(work, next_row, row_end))
-                next_row = row_end
-            row_start, row_end, tile = pending.popleft().result()
-            output[row_start:row_end] = tile.reshape(row_end - row_start, in_features)
-            del tile
-    return output
+def decode_q4k_rows(raw: np.ndarray, row_start: int, row_end: int, in_features: int) -> np.ndarray:
+    """Decode only the requested output rows; never allocate a full FP32 matrix."""
+    blocks_per_row = in_features // 256
+    start, end = row_start * blocks_per_row, row_end * blocks_per_row
+    return decode_numpy_q4k(raw[start:end]).reshape(row_end - row_start, in_features)
 
 
 def load_vector(tensor_map, name: str, expected_size: int) -> torch.Tensor:
@@ -144,16 +133,19 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
     return torch.cat((rotary * cos.to(x.dtype)[:, None, :] + rotated * sin.to(x.dtype)[:, None, :], passthrough), dim=-1)
 
 
-def stream_linear(x: torch.Tensor, weight: np.ndarray, label: str) -> torch.Tensor:
+def stream_linear(x: torch.Tensor, raw_weight: np.ndarray, out_features: int,
+                 in_features: int, label: str) -> torch.Tensor:
+    """Decode one Q4_K output-row tile, project it, then discard the FP32 tile."""
     chunks = []
-    for row_start in range(0, weight.shape[0], ROW_CHUNK):
-        row_end = min(row_start + ROW_CHUNK, weight.shape[0])
-        tile = torch.from_numpy(weight[row_start:row_end]).to(device="cuda", dtype=torch.float32)
+    for row_start in range(0, out_features, ROW_CHUNK):
+        row_end = min(row_start + ROW_CHUNK, out_features)
+        decoded = decode_q4k_rows(raw_weight, row_start, row_end, in_features)
+        tile = torch.from_numpy(decoded).to(device="cuda", dtype=torch.float32)
         chunks.append(F.linear(x, tile))
-        del tile
+        del decoded, tile
     output = torch.cat(chunks, dim=-1)
     del chunks
-    if output.shape != (x.shape[0], weight.shape[0]) or not torch.isfinite(output).all():
+    if output.shape != (x.shape[0], out_features) or not torch.isfinite(output).all():
         raise RuntimeError(f"{label}: invalid streamed projection output")
     return output
 
@@ -169,19 +161,18 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
                   adaln_table: torch.Tensor, adaln_indices: torch.Tensor) -> torch.Tensor:
     weights: dict[str, np.ndarray] = {}
     decode_start = time.perf_counter()
-    log(f"[block {block_id}] decoding four Q4_K matrices | {memory_snapshot()}")
+    log(f"[block {block_id}] indexing four mapped Q4_K matrices (tile-on-demand) | {memory_snapshot()}")
     for index, (suffix, (out_features, in_features)) in enumerate(TARGETS.items(), 1):
         name = f"blocks.{block_id}.{suffix}"
         tensor = tensor_map.get(name)
         if tensor is None or tensor.tensor_type != GGMLQuantizationType.Q4_K:
             raise TypeError(f"Missing or non-Q4_K projection: {name}")
         raw = np.asarray(tensor.data).reshape(-1, 144)
-        matrix = decode_matrix(raw, out_features, in_features)
-        weights[suffix] = matrix
-        log(f"[block {block_id}] decoded {index}/4 {suffix} | cache={sum(v.nbytes for v in weights.values()) / 1024**3:.3f} GiB")
-        del raw, tensor, matrix
-        gc.collect()
-    log(f"[block {block_id}] decode_ms={(time.perf_counter() - decode_start) * 1000:.0f} | {memory_snapshot()}")
+        validate_q4k_matrix(raw, out_features, in_features)
+        weights[suffix] = raw
+        log(f"[block {block_id}] indexed {index}/4 {suffix} | mapped_q4k={sum(v.nbytes for v in weights.values()) / 1024**3:.3f} GiB")
+        del raw, tensor
+    log(f"[block {block_id}] matrix indexing_ms={(time.perf_counter() - decode_start) * 1000:.0f} | {memory_snapshot()}")
 
     log(f"[block {block_id}] loading norms and rank-8 AdaLN")
     norm1 = load_vector(tensor_map, f"blocks.{block_id}.norm1.weight", HIDDEN_SIZE)
@@ -204,7 +195,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
     residual = hidden
     h = rms_norm(hidden, norm1, NORM_EPS)
     h = h * (1.0 + scale_msa.index_select(0, adaln_indices)) + shift_msa.index_select(0, adaln_indices)
-    qkv = stream_linear(h, weights["attn.qkv_proj.weight"], "qkv")
+    qkv = stream_linear(h, weights["attn.qkv_proj.weight"], 3 * ATTENTION_DIM, HIDDEN_SIZE, "qkv")
     q, k, v = qkv.split(ATTENTION_DIM, dim=-1)
     q = rms_norm(q.reshape(seq, ATTENTION_HEADS, HEAD_DIM), q_norm, QK_NORM_EPS)
     k = rms_norm(k.reshape(seq, ATTENTION_HEADS, HEAD_DIM), k_norm, QK_NORM_EPS)
@@ -213,17 +204,17 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
     attended = F.scaled_dot_product_attention(q.transpose(0, 1).unsqueeze(0), k.transpose(0, 1).unsqueeze(0),
                                                v.transpose(0, 1).unsqueeze(0), dropout_p=0.0, is_causal=False)
     attended = attended.squeeze(0).transpose(0, 1).reshape(seq, ATTENTION_DIM)
-    attn_output = stream_linear(attended, weights["attn.out_proj.weight"], "attention output")
+    attn_output = stream_linear(attended, weights["attn.out_proj.weight"], HIDDEN_SIZE, ATTENTION_DIM, "attention output")
     hidden = residual + gate_msa.index_select(0, adaln_indices) * attn_output
     del residual, h, qkv, q, k, v, attended, attn_output
 
     residual = hidden
     h = rms_norm(hidden, norm2, NORM_EPS)
     h = h * (1.0 + scale_mlp.index_select(0, adaln_indices)) + shift_mlp.index_select(0, adaln_indices)
-    fc1 = stream_linear(h, weights["mlp.fc1.weight"], "mlp fc1")
+    fc1 = stream_linear(h, weights["mlp.fc1.weight"], 2 * FFN_DIM, HIDDEN_SIZE, "mlp fc1")
     gate, up = fc1.chunk(2, dim=-1)
     ff_hidden = F.silu(gate) * up
-    ff_output = stream_linear(ff_hidden, weights["mlp.fc2.weight"], "mlp fc2")
+    ff_output = stream_linear(ff_hidden, weights["mlp.fc2.weight"], HIDDEN_SIZE, FFN_DIM, "mlp fc2")
     next_hidden = residual + gate_mlp.index_select(0, adaln_indices) * ff_output
     del residual, h, fc1, gate, up, ff_hidden, ff_output, hidden
     torch.cuda.synchronize()
