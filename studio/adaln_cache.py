@@ -13,8 +13,8 @@ import torch
 
 NUM_BLOCKS = 50
 HIDDEN = 5376
-PLAN_SHAPE = (NUM_BLOCKS, 2, 3, 6, HIDDEN)
-PLAN_BYTES = NUM_BLOCKS * 2 * 3 * 6 * HIDDEN * 4
+PLAN_SHAPE = (NUM_BLOCKS, 3, 6, HIDDEN)
+PLAN_BYTES = NUM_BLOCKS * 3 * 6 * HIDDEN * 4
 
 
 class AdaLNPlanCache:
@@ -43,7 +43,7 @@ class AdaLNPlanCache:
         self.evictions += 1
 
     def get(self, key: tuple, block_index: int) -> torch.Tensor | None:
-        """Return [video/audio, 3, 6, hidden] on CUDA, or None on a miss."""
+        """Return [video-group, text-group, audio-group, 6, hidden] on CUDA."""
         with self._lock:
             plan = self._plans.get(key)
             if plan is None or block_index not in plan["ready"]:
@@ -65,6 +65,7 @@ class AdaLNPlanCache:
         key: tuple,
         block_index: int,
         video: torch.Tensor,
+        text: torch.Tensor,
         audio: torch.Tensor,
     ) -> None:
         """Queue two small D2H copies into the plan's host slab."""
@@ -92,10 +93,16 @@ class AdaLNPlanCache:
                 return
             non_blocking = plan["pinned"]
             plan["host"][block_index, 0].copy_(video.detach(), non_blocking=non_blocking)
-            plan["host"][block_index, 1].copy_(audio.detach(), non_blocking=non_blocking)
+            plan["host"][block_index, 1].copy_(text.detach(), non_blocking=non_blocking)
+            plan["host"][block_index, 2].copy_(audio.detach(), non_blocking=non_blocking)
             ready = torch.cuda.Event()
             ready.record(torch.cuda.current_stream())
             plan["ready"][block_index] = ready
+
+    def clear(self) -> None:
+        with self._lock:
+            while self._plans:
+                self._evict_oldest()
 
     def stats(self) -> dict:
         with self._lock:
