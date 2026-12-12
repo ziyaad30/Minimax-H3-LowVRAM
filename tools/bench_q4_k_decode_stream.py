@@ -76,6 +76,12 @@ def main() -> None:
     torch.backends.cuda.matmul.allow_tf32 = False
     reader = GGUFReader(MODEL_PATH)
     generator = torch.Generator(device="cpu").manual_seed(SEED)
+    # Exclude CUDA context creation and first-kernel startup from measurements.
+    warm_x = torch.randn(4, 256, device="cuda", dtype=torch.float32)
+    warm_w = torch.randn(128, 256, device="cuda", dtype=torch.float32)
+    _ = F.linear(warm_x, warm_w)
+    torch.cuda.synchronize()
+    del warm_x, warm_w
     torch.cuda.reset_peak_memory_stats()
 
     print("H3 streamed Q4_K -> FP32 benchmark (ms; block 0; four projections)")
