@@ -20,6 +20,17 @@ RANK = 8
 
 def _raw_float(tensor, name: str) -> np.ndarray:
     raw = np.asarray(tensor.data)
+    if tensor.tensor_type == GGMLQuantizationType.BF16:
+        if raw.dtype == np.uint8:
+            if raw.size % 2:
+                raise TypeError(f"{name}: odd byte count for BF16 tensor")
+            bits = raw.reshape(-1).view("<u2")
+        elif raw.dtype == np.uint16:
+            bits = raw.reshape(-1)
+        else:
+            raise TypeError(f"{name}: unsupported BF16 storage {raw.dtype}")
+        packed = np.array(bits, dtype=np.uint16, copy=True)
+        return torch.from_numpy(packed).view(torch.bfloat16).float().numpy()
     if raw.dtype == np.uint8:
         if raw.size % 2:
             raise TypeError(f"{name}: odd byte count for 16-bit tensor")
@@ -31,7 +42,6 @@ def _raw_float(tensor, name: str) -> np.ndarray:
     else:
         raise TypeError(f"{name}: unsupported floating storage {raw.dtype}")
     return values
-
 
 def _read_vector(tensors, name: str, size: int) -> torch.Tensor:
     if name not in tensors:
@@ -111,7 +121,6 @@ class H3OutputHeads:
         self._reader = reader
         tensors = {t.name: t for t in reader.tensors}
         self.norm = _read_vector(tensors, "final_layer.norm.weight", HIDDEN)
-        self.adaln_table = _read_vector(tensors, "adaln_t_table", 1025).reshape(-1, RANK) if False else None
         # The table is [1025,8]; retain its actual shape after validating it.
         table_name = "adaln_t_table"
         if table_name not in tensors:
