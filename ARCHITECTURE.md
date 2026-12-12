@@ -157,6 +157,7 @@ Everything under `tools/` is development-only. These scripts are for audits, par
 - `tools/bench_q4_k_decoder_direct.py`
 - `tools/bench_q4_k_decoder_parallel.py`
 - `tools/bench_parallel_fp32_projection.py`
+- `tools/test_parallel_fp32_projection_parity.py`
 
 The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Do not select a decoder until measured on the target machine.
 
@@ -240,3 +241,10 @@ The combined CPU-decode + FP32 CUDA projection benchmark passed for both 4 and 6
 | 64 | 1,839 ms | 1,303 ms | 967 ms | **850 ms** |
 
 Eight workers delivered approximately 2.24× speedup at 4 tokens and 2.16× at 64 tokens compared with one worker. The 4→8 worker improvement was approximately 9.9% and 12.1%, respectively. Peak CUDA allocation was 39.8 MB. This is strong evidence for parallel CPU decode feeding dense FP32 CUDA projections, but remains limited to four block-0 projections.
+
+
+### Next correctness gate: complete streamed projection output parity
+
+Added `tools/test_parallel_fp32_projection_parity.py`. It checks every output element from the streamed FP32 CUDA projection path against a NumPy FP32 matrix multiplication reference using the same independently decoded Q4_K tile. It covers all four block-0 projections and both 4-token and 64-token inputs, with an 8-worker decode pool. It reports maximum absolute and relative error and enforces `allclose` tolerances of 2e-4 absolute and relative.
+
+This is a stronger correctness gate than comparing a single aggregate checksum. It validates the complete streamed projection outputs, but does not yet validate the attention/transformer-block composition.
