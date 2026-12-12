@@ -103,6 +103,18 @@ def trim_host_working_set() -> bool:
     return bool(set_ok and empty_ok)
 
 
+def diagnose_stage(run_start: float, block_id: int, stage: str, tensor: torch.Tensor) -> None:
+    """Report the first stage where synthetic hidden-state magnitudes become unstable."""
+    torch.cuda.synchronize()
+    finite = bool(torch.isfinite(tensor).all().item())
+    if not finite:
+        raise FloatingPointError(f"Block {block_id} {stage}: non-finite tensor")
+    mean_abs = float(tensor.abs().mean().item())
+    max_abs = float(tensor.abs().max().item())
+    if max_abs > 10.0 or block_id >= 45:
+        log(run_start, f"DIAG B{block_id:02d} {stage} | mean_abs={mean_abs:.5g} "
+                       f"max_abs={max_abs:.5g}")
+
 def load_modulation(tensor_map, block_id: int, table: torch.Tensor,
                     timestep_video: float, timestep_audio: float,
                     modality: torch.Tensor) -> tuple[torch.Tensor, ...]:
@@ -195,7 +207,10 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
         HIDDEN, ATTN, f"B{block_id:02d}-ATTN-OUT", run_start
     )
     del attended
+    diagnose_stage(run_start, block_id, "attn_branch", attn_out)
+    diagnose_stage(run_start, block_id, "attn_gate", gate_a)
     hidden = residual + gate_a * attn_out.float()
+    diagnose_stage(run_start, block_id, "after_attn_residual", hidden)
     del residual, attn_out
 
     # Gated FFN with real per-block weights and MLP AdaLN.
@@ -210,13 +225,17 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     del mlp_input
     gate, up = fc1.chunk(2, dim=-1)
     ff_hidden = (F.silu(gate.float()) * up.float()).half()
+    diagnose_stage(run_start, block_id, "ffn_activation", ff_hidden)
     del fc1, gate, up
     ff_out = project_stream(
         ff_hidden, raw_weights["mlp.fc2.weight"],
         HIDDEN, FFN, f"B{block_id:02d}-MLP-FC2", run_start
     )
     del ff_hidden
+    diagnose_stage(run_start, block_id, "ffn_branch", ff_out)
+    diagnose_stage(run_start, block_id, "ffn_gate", gate_m)
     next_hidden = residual + gate_m * ff_out.float()
+    diagnose_stage(run_start, block_id, "after_ffn_residual", next_hidden)
     del residual, ff_out, hidden
 
     torch.cuda.synchronize()
