@@ -448,7 +448,7 @@ class H3Transformer:
             del q, k, v
             attn_out = _project_q4k(
                 attended, raw["attn.out_proj.weight"], HIDDEN, INNER,
-                "attention output", self.row_tile, use_cublaslt=self.cublaslt_projections,
+                "attention output", self.row_tile,
             )
             del attended
             x = x + gate_a * attn_out
@@ -459,7 +459,7 @@ class H3Transformer:
             del normalized
             fc1 = _project_q4k(
                 mlp_input, raw["mlp.fc1.weight"], 2 * FFN, HIDDEN,
-                "MLP-FC1", self.row_tile, use_cublaslt=self.cublaslt_projections,
+                "MLP-FC1", self.row_tile,
             )
             del mlp_input
             gate, value = fc1.chunk(2, dim=-1)
