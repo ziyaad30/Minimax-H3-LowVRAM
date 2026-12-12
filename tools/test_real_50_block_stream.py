@@ -24,6 +24,7 @@ from gguf.quants import Q4_K
 from studio.text_encoder import encode_prompt, close_cached_encoder
 from studio.text_conditioning import refine_text_embeddings
 from studio.packing import build_packed_fl2va, assemble_joint_embeddings, load_fl2va_input_projections
+from studio.output_heads import H3OutputHeads
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = Path(r"C:\Users\User\PycharmProjects\pythonProject\models")
@@ -431,9 +432,35 @@ def main() -> None:
     peak = torch.cuda.max_memory_allocated() / 2**20
     final_rms = x.float().square().mean().sqrt().item()
     log(start, f"ALL 50 TRANSFORMER BLOCKS PASS | output={tuple(x.shape)} rms={final_rms:.5g} peak_cuda={peak:.0f}MiB")
-    print(f"RESULT blocks=50 text_tokens={text_len} audio_rows=404 video_rows=4608 seq={seq} peak_cuda_mb={peak:.1f} elapsed_s={time.perf_counter()-start:.1f}", flush=True)
-    print("LIMIT: video/audio latent values are synthetic; denoising schedule, final output heads, VAE decode and media generation are not run.", flush=True)
-    del x, tensors, reader, rope_cos, rope_sin
+
+    # Match the reference target order: audio rows, then video rows; no text rows.
+    log(start, "Running final AdaLN and streamed output heads on real transformer states")
+    target_hidden = x[text_len:]
+    unique_times = sorted({TIMESTEP_AUDIO, TIMESTEP_VIDEO})
+    time_lookup = {value: index for index, value in enumerate(unique_times)}
+    final_indices = torch.tensor(
+        [time_lookup[TIMESTEP_AUDIO]] * packed["audio_rows"]
+        + [time_lookup[TIMESTEP_VIDEO]] * packed["video_rows"], dtype=torch.long
+    )
+    heads = H3OutputHeads(str(MODEL_PATH), row_tile=8)
+    try:
+        final_table = heads.final_modulation(unique_times)
+        final_modulation = final_table.index_select(0, final_indices)
+        video_all, audio_all = heads(target_hidden, final_modulation)
+        audio_count = packed["audio_rows"]
+        audio_prediction = audio_all[:audio_count]
+        video_prediction = video_all[audio_count:]
+        assert tuple(audio_prediction.shape) == (audio_count, 32)
+        assert tuple(video_prediction.shape) == (packed["video_rows"], 96)
+        assert torch.isfinite(audio_prediction).all() and torch.isfinite(video_prediction).all()
+        log(start, f"FINAL HEADS PASS | audio={tuple(audio_prediction.shape)} video={tuple(video_prediction.shape)}")
+    finally:
+        heads.close()
+
+    print(f"RESULT blocks=50 final_heads=PASS text_tokens={text_len} audio_rows={audio_count} video_rows={packed[\"video_rows\"]} seq={seq} peak_cuda_mb={peak:.1f} elapsed_s={time.perf_counter()-start:.1f}", flush=True)
+    print("LIMIT: latents are synthetic; joint denoising, VAE decode and media generation are not run.", flush=True)
+    del x, target_hidden, final_table, final_modulation, audio_prediction, video_prediction, audio_all, video_all
+    del tensors, reader, rope_cos, rope_sin
     gc.collect()
     torch.cuda.empty_cache()
     trim_host_memory()
