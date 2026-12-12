@@ -137,3 +137,10 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - Every completed transformer block reports its denoising step, global completed-block count, and total-block count. The UI updates block progress and the denoising ETA on each block callback, without waiting for a full denoising step.
 - ETA uses the average transformer-forward time per completed block, accumulated across completed steps, multiplied by the remaining block count. It is explicitly a denoising ETA; later VAE decode, video encoding, audio decode, and mux time are not included.
 - Overall denoising percentage advances across all steps rather than resetting to the same 50-block percentage on each step. The existing four-block memory trim cadence and trim reporting remain intact.
+
+
+## 2026-12-12 — Keep progress bar on global block scale
+
+- Every denoising progress event uses the same global completed-block fraction: `completed_blocks / (steps × 50)`.
+- The model-forward-complete and sampler step-complete callbacks report the completed step as `step × 50` blocks; they must not publish a separate step-based percentage that can move the bar backwards or reset its scale.
+- Progress percentage remains monotonic throughout the complete transformer workload. The UI's progress bar and ETA share the same global block accounting.
