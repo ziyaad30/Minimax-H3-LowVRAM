@@ -11,6 +11,7 @@ Temporary engineering benchmark; not application code.
 from __future__ import annotations
 
 import gc
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -94,7 +95,10 @@ def main() -> None:
     reader = GGUFReader(MODEL_PATH)
 
     # Validate the selected decoder against gguf-py on one real tile per tensor.
+    checked: set[str] = set()
     for name, raw in iter_tiles(reader):
+        if name in checked:
+            continue
         expected = Q4_K.dequantize_blocks(raw)
         actual = decode_numpy_q4k(raw)
         error = float(np.max(np.abs(
@@ -102,9 +106,9 @@ def main() -> None:
         )))
         if error != 0.0:
             raise AssertionError(f"{name}: parity error {error}")
+        checked.add(name)
         del expected, actual
-        # One parity tile per matrix is sufficient for this throughput benchmark.
-        if name.endswith("mlp.fc2.weight"):
+        if len(checked) == len(TARGETS):
             break
 
     print(
@@ -125,7 +129,9 @@ def main() -> None:
         )
         gc.collect()
 
-    print("H3 parallel CPU decode: PASS | parity checked | checksum finite")
+    if not math.isfinite(checksum):
+        raise AssertionError("Non-finite decoder checksum")
+    print("H3 parallel CPU decode: PASS | four-tensor parity | checksum finite")
 
 
 if __name__ == "__main__":
