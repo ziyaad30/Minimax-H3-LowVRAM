@@ -729,3 +729,15 @@ User reran blocks 0–3 at 4096 tokens with decode workers reduced from eight to
 Compared with the eight-worker run, peak system RAM improved only slightly (14.2 -> 14.1 GiB), while decode latency remained similar. Four workers are therefore not enough to materially change peak memory. Do not scale block count yet.
 
 Next controlled test: reduce decode workers to two, keeping the same four blocks and 4096-token sequence. This isolates whether the concurrent tile-decode working set materially contributes to peak RAM. Continue stopping at approximately 14 GiB system RAM.
+
+## Two-worker four-block result and tile-on-demand decode experiment
+
+The four-block rerun with two decode workers passed:
+- Per-block decode times: 1389, 1379, 1371, 1333 ms.
+- CUDA peak: 1498.1 MB.
+- System RAM peak: 14.0 GiB; final 12.6 GiB.
+- Total elapsed: 17.4 seconds.
+
+Reducing workers from four to two lowered peak RAM only from 14.1 to 14.0 GiB and increased decode time. Concurrent worker count is not the dominant memory cost.
+
+Next experiment changes the cache strategy rather than worker count: retain mapped Q4_K payload views and decode each FP32 output-row tile immediately before its CUDA projection. Discard each decoded tile immediately after projection. This avoids materializing the four full FP32 matrices (1.436 GiB per block) on the host. It deliberately trades potential extra CPU decode time for a much smaller live FP32 host working set. The same four blocks and 4096-token synthetic sequence are retained for an apples-to-apples memory test. The script is temporary and is not production inference code.
