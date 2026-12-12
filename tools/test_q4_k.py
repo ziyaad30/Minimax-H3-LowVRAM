@@ -25,7 +25,7 @@ def dequantize_q4_k_torch(blocks: np.ndarray, device: str | torch.device = "cpu"
     if blocks.shape[0] == 0:
         raise ValueError("At least one Q4_K block is required")
 
-    raw = torch.from_numpy(np.ascontiguousarray(blocks)).to(device=device)
+    raw = torch.from_numpy(np.array(blocks, dtype=np.uint8, order="C", copy=True)).to(device=device)
     n = raw.shape[0]
 
     d = raw[:, 0:2].contiguous().view(torch.float16).to(torch.float32)
