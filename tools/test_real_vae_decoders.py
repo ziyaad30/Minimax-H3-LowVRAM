@@ -14,6 +14,8 @@ from management.settings import (
     AUDIO_VAE_PATH,
     VIDEO_VAE_PATH,
     DEFAULT_FRAMES,
+    DEFAULT_FPS,
+    AUDIO_LATENT_RATE,
     DEFAULT_HEIGHT,
     DEFAULT_WIDTH,
 )
@@ -37,7 +39,7 @@ def main() -> None:
         DEFAULT_HEIGHT // 16,
         DEFAULT_WIDTH // 16,
     )
-    audio_t = round(DEFAULT_FRAMES / 24 * 40)
+    audio_t = round(DEFAULT_FRAMES / DEFAULT_FPS * AUDIO_LATENT_RATE)
 
     log(f"VIDEO VAE load | latent={video_shape}", started)
     video_decoder = H3VideoDecoder(VIDEO_VAE_PATH)
