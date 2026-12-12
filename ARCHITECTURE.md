@@ -137,3 +137,19 @@ The official FL2VA index has 535 tensor names; the audited GGUF has 532. This is
 Thus: 535 - 4 + 1 = 532. This is a recognized pruned-rank8 layout, not three unexplained missing tensors. The runtime must implement table interpolation and rank-8 AdaLN; it must not expect the four full-format time-embedding tensors.
 
 Reference for the transformation mechanics: [Wan2GP prune_checkpoint.py](https://github.com/deepbeepmeep/Wan2GP/blob/main/models/minimax_h3/prune_checkpoint.py). This is architecture research only; this project remains a fresh standalone implementation.
+
+
+## Temporary engineering tools — cleanup required
+
+Everything under `tools/` is development-only. These scripts are for audits, parity checks, and benchmarks; none may be imported, bundled, or invoked by the final Studio application. Before the final app milestone, remove the temporary scripts and retain only any explicitly approved standalone maintenance utility. Current temporary files:
+
+- `tools/inspect_gguf.py`
+- `tools/test_adaln_rank8.py`
+- `tools/test_q4_k.py`
+- `tools/test_q4_k_model.py`
+- `tools/test_q4_k_matmul.py`
+- `tools/test_q4_k_triton.py`
+- `tools/bench_q4_k_fp32.py`
+- `tools/bench_q4_k_fp32_chunks.py`
+
+The Triton prototype is experimental only and is not part of the selected FP32-first optimization path.
