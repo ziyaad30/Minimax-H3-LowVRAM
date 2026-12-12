@@ -201,3 +201,30 @@ These results support an FP32-first execution experiment: decode quantized tiles
 Added `tools/bench_parallel_fp32_projection.py` as the next temporary experiment. It validates the vectorized NumPy decoder against `gguf-py` on a real tile from each of the four block-0 matrices, then sweeps 1/2/4/8 CPU workers while feeding decoded FP32 row tiles into actual CUDA `F.linear` operations. It tests token counts 4 and 64 and reports combined wall time plus a checksum.
 
 The benchmark bounds queued decode work to at most twice the worker count, avoiding an unbounded queue of decoded FP32 tiles. CUDA checksum accumulation is kept on-device and synchronized once per case, rather than forcing a CPU/GPU synchronization for every tile. This measurement is intended to establish whether the CPU decode speedup survives when transfer and dense CUDA compute are included. It remains a block-0 projection benchmark, not a complete transformer-block or generation benchmark.
+
+
+### Parallel Q4_K decode plus FP32 CUDA projection — measured result
+
+User benchmark: `tools/bench_parallel_fp32_projection.py`, block 0, four real Q4_K matrices, 512 output rows per tile. The decoder passed exact parity against `gguf-py`; peak CUDA allocation was 39.8 MB.
+
+| Tokens | Workers | Combined decode + FP32 CUDA projection |
+|---:|---:|---:|
+| 4 | 1 | 1,893 ms |
+| 4 | 2 | 1,248 ms |
+| 4 | 4 | 939 ms |
+| 4 | 8 | 846 ms |
+| 64 | 1 | 1,839 ms |
+| 64 | 2 | 1,303 ms |
+| 64 | 4 | 967 ms |
+| 64 | 8 | 850 ms |
+
+Checksums were identical across worker counts for each token count (179.05836 at 4 tokens; 16.24637 at 64 tokens). This confirms consistent projection outputs for the tested worker configurations.
+
+Interpretation:
+- The CPU decode speedup survives when FP32 transfers and CUDA matrix operations are included.
+- At 8 workers, the combined path is about 2.24× faster than 1 worker for 4 tokens and 2.16× faster for 64 tokens.
+- Increasing from 4 to 8 workers improves combined time by a further ~10% (939→846 ms at 4 tokens; 967→850 ms at 64 tokens).
+- CUDA memory remains very low for this projection-only test (39.8 MB peak).
+- These timings cover four projections in one transformer block only. They do not include attention, norms, AdaLN, token refinement, VAEs, conditioning, or all 50 blocks, and must not be extrapolated as full-generation timings.
+
+**Updated optimization decision:** retain vectorized NumPy Q4_K decoding with bounded tiles and parallel CPU workers as the leading measured candidate; 8 workers is the current fastest tested setting on this machine, not a universal hardcoded default. Next, profile/implement the full transformer-block operations around these projections and verify intermediate tensor parity before attempting full generation.
