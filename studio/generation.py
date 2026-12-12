@@ -224,7 +224,7 @@ def generate_video(request: dict, cancel: threading.Event,
                    completed_blocks=completed, total_blocks=total_blocks,
                    eta_seconds=round(eta_seconds),
                    block_elapsed=event.get("elapsed_s"),
-                   total_elapsed=round(elapsed_blocks, 2),
+                   total_elapsed=round(accumulated_block_seconds, 2),
                    cuda_allocated_mib=event.get("cuda_mib"))
         elif stage == "model_forward_complete":
             step = int(event.get("step", 0))
