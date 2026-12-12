@@ -835,3 +835,8 @@ Results:
 - Memory remained stable over twice the previously tested block count. This supports retaining configurable four-block trimming in the eventual engine.
 
 Next controlled scale test: blocks 0–31, still sequence length 4096, tile-on-demand Q4_K, and trim every four blocks. Keep a hard stop if system RAM reaches 14 GiB or any trim fails. This validates streaming/memory lifecycle only; inputs are synthetic and this does not establish complete FL2VA inference correctness.
+
+
+## Full 50-block streaming test queued
+
+The sequential tile-on-demand test has been configured to execute all 50 transformer blocks (0–49) in one run at sequence length 4096, retaining the proven four-block working-set trim cadence. This is a synthetic-input streaming/memory-lifecycle test, not a complete FL2VA generation test. Monitor RAM throughout; stop at 14 GiB or on any failed trim/block.
