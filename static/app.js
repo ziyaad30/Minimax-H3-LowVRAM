@@ -43,6 +43,19 @@ function updateDuration(){
  $('duration').setCustomValidity(valid?'':'Choose a whole number from 1 to 20 seconds');
 }
 $('duration').addEventListener('input',updateDuration);
+document.querySelectorAll('.number-stepper').forEach(wrap=>{
+ const input=wrap.querySelector('input[type="number"]');
+ wrap.querySelectorAll('button[data-number]').forEach(button=>button.addEventListener('click',()=>{
+  if(input.disabled)return;
+  const step=Number(input.step)||1,current=Number(input.value);
+  const base=Number.isFinite(current)?current:(Number(input.min)||0);
+  const direction=button.dataset.number==='up'?1:-1;
+  const min=input.min!==''?Number(input.min):-Infinity,max=input.max!==''?Number(input.max):Infinity;
+  const precision=Math.min(10,(String(step).split('.')[1]||'').length);
+  input.value=String(Number(Math.min(max,Math.max(min,base+direction*step)).toFixed(precision)));
+  input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+ }));
+});
 $('minus').onclick=()=>{$('steps').value=Math.max(1,(+$('steps').value||1)-1);saveSettings()};
 $('plus').onclick=()=>{$('steps').value=Math.min(20,(+$('steps').value||8)+1);saveSettings()};
 function clock(s){s=Math.max(0,Math.floor(s||0));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':')}
