@@ -104,16 +104,15 @@ def trim_host_working_set() -> bool:
 
 
 def diagnose_stage(run_start: float, block_id: int, stage: str, tensor: torch.Tensor) -> None:
-    """Report the first stage where synthetic hidden-state magnitudes become unstable."""
+    """Check finiteness without flooding output with large-but-finite synthetic values."""
     torch.cuda.synchronize()
-    finite = bool(torch.isfinite(tensor).all().item())
-    if not finite:
-        raise FloatingPointError(f"Block {block_id} {stage}: non-finite tensor")
-    mean_abs = float(tensor.abs().mean().item())
-    max_abs = float(tensor.abs().max().item())
-    if max_abs > 10000.0:
-        log(run_start, f"DIAG B{block_id:02d} {stage} | mean_abs={mean_abs:.5g} "
-                       f"max_abs={max_abs:.5g}")
+    if not bool(torch.isfinite(tensor).all().item()):
+        log(run_start, f"NONFINITE B{block_id + 1:02d} stage={stage}")
+        raise FloatingPointError(f"Block {block_id} {stage}: non-finite tensor)
+
+
+def rms_value(tensor: torch.Tensor) -> float:
+    return float(tensor.float().square().mean().sqrt().item())
 
 def load_modulation(tensor_map, block_id: int, table: torch.Tensor,
                     timestep_video: float, timestep_audio: float,
@@ -170,6 +169,9 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
         tensor_map, block_id, table, timestep_video, timestep_audio, modality
     )
 
+    # Compact scale trace: distinguish branch magnitude from gate amplification.
+    input_rms = rms_value(hidden)
+
     # Attention: modality-conditioned norm -> streamed QKV -> Q/K norm + partial RoPE.
     residual = hidden
     normed = rms_norm(hidden, norm1)
@@ -206,8 +208,14 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     del attended
     diagnose_stage(run_start, block_id, "attn_branch", attn_out)
     diagnose_stage(run_start, block_id, "attn_gate", gate_a)
-    hidden = residual + gate_a * attn_out.float()
+    attn_branch_rms = rms_value(attn_out)
+    attn_gate_rms = rms_value(gate_a)
+    attn_delta = gate_a * attn_out.float()
+    attn_delta_rms = rms_value(attn_delta)
+    hidden = residual + attn_delta
+    after_attn_rms = rms_value(hidden)
     diagnose_stage(run_start, block_id, "after_attn_residual", hidden)
+    del attn_delta
     del residual, attn_out
 
     # Gated FFN with real per-block weights and MLP AdaLN.
@@ -222,6 +230,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     del mlp_input
     gate, up = fc1.chunk(2, dim=-1)
     ff_hidden = (F.silu(gate.float()) * up.float()).half()
+    ffn_activation_rms = rms_value(ff_hidden)
     diagnose_stage(run_start, block_id, "ffn_activation", ff_hidden)
     del fc1, gate, up
     ff_out = project_stream(
@@ -231,8 +240,14 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     del ff_hidden
     diagnose_stage(run_start, block_id, "ffn_branch", ff_out)
     diagnose_stage(run_start, block_id, "ffn_gate", gate_m)
-    next_hidden = residual + gate_m * ff_out.float()
+    ffn_branch_rms = rms_value(ff_out)
+    ffn_gate_rms = rms_value(gate_m)
+    ffn_delta = gate_m * ff_out.float()
+    ffn_delta_rms = rms_value(ffn_delta)
+    next_hidden = residual + ffn_delta
+    output_rms = rms_value(next_hidden)
     diagnose_stage(run_start, block_id, "after_ffn_residual", next_hidden)
+    del ffn_delta
     del residual, ff_out, hidden
 
     torch.cuda.synchronize()
@@ -243,7 +258,10 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     checksum = float(next_hidden.double().mean().item())
     peak = torch.cuda.max_memory_allocated() / 1024**2
     log(run_start, f"BLOCK {block_id + 1:02d}/50 PASS | {time.perf_counter()-block_start:.1f}s "
-                   f"mean_abs={mean_abs:.4g} max_abs={max_abs:.4g} "
+                   f"rms={input_rms:.3g}->{after_attn_rms:.3g}->{output_rms:.3g} "
+                   f"attn(branch/gate/delta)={attn_branch_rms:.3g}/{attn_gate_rms:.3g}/{attn_delta_rms:.3g} "
+                   f"ffn(act/branch/gate/delta)={ffn_activation_rms:.3g}/{ffn_branch_rms:.3g}/"
+                   f"{ffn_gate_rms:.3g}/{ffn_delta_rms:.3g} "
                    f"peak_cuda={peak:.0f}MB | {memory_snapshot()}")
 
     del raw_weights, norm1, norm2, q_norm, k_norm
