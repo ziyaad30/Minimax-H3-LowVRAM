@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Benchmark production Q4_K projection tiles at realistic H3 sequence lengths.
+"""Validate Q4_K row-tile timings with interleaved repeated measurements.
 
 Run directly from PyCharm. Real checkpoint tensor, production CUDA decoder,
-no model generation, no writes, and no production changes.
+no generation, no writes, and no production changes.
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import numpy as np
 import torch
 from gguf import GGUFReader, GGMLQuantizationType
 
@@ -25,27 +24,24 @@ from studio.transformer import _project_q4k
 TENSOR_NAME = "blocks.0.attn.out_proj.weight"
 OUT_FEATURES = 5376
 IN_FEATURES = 7168
-TOKEN_COUNTS = (2048, 4096, 7700)
+TOKEN_COUNTS = (4096, 7700)
 ROW_TILES = (256, 512, 1024)
-REPEATS = 3
+REPEATS = 7
 
 
-def measure(fn):
-    result = fn()
+def run_once(x, tensor, tile):
+    torch.cuda.reset_peak_memory_stats()
+    start = time.perf_counter()
+    result = _project_q4k(
+        x, tensor, OUT_FEATURES, IN_FEATURES, "tile validation", tile
+    )
     torch.cuda.synchronize()
+    elapsed = time.perf_counter() - start
+    peak = torch.cuda.max_memory_allocated() / 2**20
     del result
     gc.collect()
     torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
-    samples = []
-    for _ in range(REPEATS):
-        start = time.perf_counter()
-        result = fn()
-        torch.cuda.synchronize()
-        samples.append(time.perf_counter() - start)
-        del result
-    peak = torch.cuda.max_memory_allocated() / 2**20
-    return sorted(samples)[len(samples) // 2], peak
+    return elapsed, peak
 
 
 def main():
@@ -57,7 +53,7 @@ def main():
     print(
         f"CONFIG | {torch.cuda.get_device_name(0)} | {TENSOR_NAME} "
         f"| weight={OUT_FEATURES}x{IN_FEATURES} "
-        f"| token_counts={TOKEN_COUNTS} | row_tiles={ROW_TILES}",
+        f"| tokens={TOKEN_COUNTS} | tiles={ROW_TILES} | repeats={REPEATS}",
         flush=True,
     )
 
@@ -70,44 +66,48 @@ def main():
 
     for tokens in TOKEN_COUNTS:
         x = torch.randn((tokens, IN_FEATURES), device="cuda", dtype=torch.float32)
+        samples = {tile: [] for tile in ROW_TILES}
+        peaks = {tile: [] for tile in ROW_TILES}
         print(f"SECTION | tokens={tokens}", flush=True)
-        results = []
+
+        # Warm every candidate once before collecting measurements.
         for tile in ROW_TILES:
-            try:
-                fn = lambda: _project_q4k(
-                    x, tensor, OUT_FEATURES, IN_FEATURES, "tile benchmark", tile
-                )
-                elapsed, peak = measure(fn)
-                results.append((tile, elapsed, peak))
-                print(
-                    f"TILE | rows={tile} median={elapsed:.3f}s "
-                    f"peak={peak:.0f}MiB",
-                    flush=True,
-                )
-            except torch.cuda.OutOfMemoryError:
-                print(f"TILE | rows={tile} OUT_OF_MEMORY", flush=True)
-                torch.cuda.empty_cache()
-                gc.collect()
-        if results:
-            fastest = min(results, key=lambda item: item[1])
-            baseline = next((item for item in results if item[0] == 512), None)
-            if baseline:
-                print(
-                    f"BEST | rows={fastest[0]} time={fastest[1]:.3f}s "
-                    f"vs_512={baseline[1] / fastest[1]:.2f}x",
-                    flush=True,
-                )
-            else:
-                print(
-                    f"BEST | rows={fastest[0]} time={fastest[1]:.3f}s",
-                    flush=True,
-                )
+            elapsed, peak = run_once(x, tensor, tile)
+            print(f"WARMUP | rows={tile} time={elapsed:.3f}s", flush=True)
+
+        # Rotate the starting tile each round to reduce order/cache bias.
+        for repeat in range(REPEATS):
+            order = ROW_TILES[repeat % len(ROW_TILES):] + ROW_TILES[:repeat % len(ROW_TILES)]
+            for tile in order:
+                elapsed, peak = run_once(x, tensor, tile)
+                samples[tile].append(elapsed)
+                peaks[tile].append(peak)
+
+        medians = {}
+        for tile in ROW_TILES:
+            values = sorted(samples[tile])
+            median = values[len(values) // 2]
+            medians[tile] = median
+            print(
+                f"TILE | rows={tile} median={median:.3f}s "
+                f"min={values[0]:.3f}s max={values[-1]:.3f}s "
+                f"peak={max(peaks[tile]):.0f}MiB "
+                f"samples={','.join(f'{v:.3f}' for v in samples[tile])}",
+                flush=True,
+            )
+        fastest = min(medians, key=medians.get)
+        baseline = medians[512]
+        print(
+            f"BEST | rows={fastest} time={medians[fastest]:.3f}s "
+            f"vs_512={baseline / medians[fastest]:.2f}x",
+            flush=True,
+        )
         del x
         gc.collect()
         torch.cuda.empty_cache()
 
     del tensor, reader
-    print("RESULT | benchmark only; production unchanged", flush=True)
+    print("RESULT | validation only; production unchanged", flush=True)
 
 
 if __name__ == "__main__":
