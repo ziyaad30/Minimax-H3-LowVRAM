@@ -304,3 +304,24 @@ Interpretation:
 - This remains a decoder throughput benchmark. It does not establish per-step inference time, full-block correctness, or the best runtime scheduling strategy.
 
 **Updated next direction:** stop expanding decoder-only benchmarks. The next engineering gate should measure a realistic block execution schedule: keep the active block's FP32 weights/buffers bounded, overlap CPU decoding with CUDA projection only where safe, and test periodic host-memory trimming at configurable block intervals. Include the non-Q4_K tensors and the attention/norm/AdaLN operations in the eventual block reference path. Do not extrapolate 48 seconds into a generation estimate or decode all 50 blocks afresh on every denoising step without first evaluating caching/residency.
+
+
+### Next experiment: active-block FP32 cache schedule
+
+Added `tools/bench_block_cache_schedule.py` as the next temporary benchmark. Run it directly in PyCharm on the target Windows/GTX 1650 machine.
+
+It measures a more realistic cache boundary than the earlier single-pass block-residency test:
+
+- Opens the GGUF and locates the four Q4_K projection matrices in block 0.
+- Validates one real tile from each matrix against gguf-py before decoding.
+- Decodes each matrix into a resident FP32 host array using the exact-parity vectorized NumPy decoder.
+- Uses a bounded number of in-flight decode tiles (at most one per worker) and reports Windows working-set and process commit usage after each matrix.
+- Sweeps 1/2/4/8 CPU workers, releases the active block between sweeps, and trims host memory before continuing.
+- Reloads the block with the fastest measured worker count, then repeats the CUDA projection pass using the same resident FP32 host weights. Each CUDA operation transfers only a 512-row weight tile, keeping GPU residency bounded.
+- Reports decode time, resident FP32 bytes, cached projection-pass time for 4 and 64 tokens, peak CUDA allocation, process memory, and elapsed time.
+
+The benchmark is deliberately limited to the four large Q4_K projections. It does not yet execute attention, QK normalization, RoPE, joint video/audio attention, AdaLN, FFN residual composition, or the complete DiT block. Repeated projection passes are a cache-reuse microbenchmark, not denoising steps and not a generation-time estimate. The other block tensors (BF16/F16 norms and rank-8 AdaLN parameters) still need to be integrated into a later reference-block test.
+
+Safety note: the active four-matrix FP32 working set is approximately 1.44 GiB, plus bounded temporary decode tiles and the GGUF mapping. The script releases each worker-sweep allocation before starting the next and reports process memory; stop it if Windows system memory approaches exhaustion. The test is designed to avoid ever expanding the full checkpoint.
+
+**Decision gate:** use this run to determine whether decoding one active block and retaining its FP32 weights is practical, and whether the CPU worker setting remains beneficial at block scale. Do not treat the fastest worker count or cache policy as a final default until the full block path is measured.
