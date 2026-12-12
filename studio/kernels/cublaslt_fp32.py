@@ -42,6 +42,7 @@ def _initialize_msvc_environment() -> None:
     )
 
     attempted = []
+    diagnostics = []
     for root in dict.fromkeys(roots):
         vcvars = root / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
         if not vcvars.is_file():
@@ -56,7 +57,10 @@ def _initialize_msvc_environment() -> None:
             capture_output=True, text=True, errors="replace", check=False,
         )
         if result.returncode != 0:
-            diagnostics = result.stderr.strip() or result.stdout.strip()
+            diagnostics.append(
+                f"{vcvars}: exit={result.returncode}; "
+                f"{(result.stderr.strip() or result.stdout.strip())[-500:]}"
+            )
             continue
 
         imported = {}
@@ -67,6 +71,10 @@ def _initialize_msvc_environment() -> None:
         path_value = next((v for k, v in imported.items() if k.upper() == "PATH"), "")
         compiler = shutil.which("cl.exe", path=path_value) or shutil.which("cl", path=path_value)
         if not compiler:
+            diagnostics.append(
+                f"{vcvars}: vcvars ran but cl.exe was not found in captured PATH; "
+                f"VCToolsInstallDir={imported.get('VCToolsInstallDir', '<missing>')}"
+            )
             continue
 
         os.environ.update(imported)
@@ -76,7 +84,7 @@ def _initialize_msvc_environment() -> None:
     tried = "; ".join(attempted) if attempted else "no vcvars64.bat found"
     raise RuntimeError(
         "Could not initialize MSVC automatically from PyCharm. "
-        f"Checked: {tried}. The compiler environment was not imported."
+        f"Checked: {tried}. {' | '.join(diagnostics)}"
     )
 
 def _load():
