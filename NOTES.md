@@ -114,3 +114,11 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - The backend continues to use the authoritative `snap_frames()` and `TemporalPlan` from `studio/h3_native/vae.py`; the browser uses the equivalent small calculation only for immediate UI feedback.
 - Duration readout now displays codec-valid frame count and actual duration, not the raw requested `seconds * 24` frame count. The generation result separately reports requested frames, planned frames/duration, and decoded frames/duration.
 - Audio latent length is based on the planned codec duration so muxed audio follows the actual generated video timeline.
+
+
+## 2026-12-12 — Live system and GPU memory telemetry
+
+- H3 Studio samples host RAM and GPU memory on a dedicated background thread every 750 ms while generation is running; sampling does not depend on transformer block or denoising progress callbacks.
+- The UI reports total system RAM used/total and available memory, with process RSS as supporting detail.
+- GPU reporting uses device-wide used/free/total memory plus PyTorch allocated/reserved values. CUDA telemetry is sampled only after the CUDA context is initialized, avoiding an unnecessary context initialization just to paint an idle dashboard.
+- Telemetry is observational and does not call CUDA synchronize; it must not interfere with the production block-trimming cadence or VAE load ordering.
