@@ -1,20 +1,19 @@
-"""Benchmark exact global SDPA against temporal-local video attention.
+"""H3 attention strategy benchmark: exact global tiles vs temporal windows.
 
-Target: 608x320, 124-frame H3 workload. This is an attention-only experiment;
-it does not load the checkpoint or alter production code. Windowed attention is
-an approximation because the released transformer uses global attention.
+Synthetic Q/K/V for the representative 608x320, 124-frame workload.
+No checkpoint, production code, or model semantics are changed.
 
-Run:
-    python tests/benchmark_temporal_attention.py
+Run directly from the IDE: tests/benchmark_temporal_attention.py
+Edit the small TEST CONFIG section below to change workload/sweep values.
 """
 from __future__ import annotations
 
+import gc
 import statistics
 import time
 import sys
 from pathlib import Path
 
-# Make repository-root packages importable when launched from any working directory.
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -26,9 +25,14 @@ from management.settings import AUDIO_LATENT_RATE
 from studio.h3_native.vae import TemporalPlan, snap_frames
 
 
+# ----------------------------- TEST CONFIG -----------------------------
 WIDTH, HEIGHT, REQUESTED_FRAMES, FPS = 608, 320, 124, 24
 HEADS, HEAD_DIM = 56, 128
-QUERY_TILE = 128
+TEXT_TOKENS = 256
+EXACT_QUERY_TILES = (64, 128, 256, 512)
+TEMPORAL_RADII = (1, 2, 4, 8)
+REPEATS = 2
+# -----------------------------------------------------------------------
 
 
 def sdpa(q, k, v):
@@ -37,14 +41,13 @@ def sdpa(q, k, v):
     )
 
 
-def global_attention(q, k, v):
-    # Production layout: [sequence, heads, head_dim], query chunks of 128.
-    q, k, v = (x.permute(1, 0, 2).unsqueeze(0) for x in (q, k, v))
-    out = torch.empty_like(q)
-    for chunk_index, q0 in enumerate(range(0, q.shape[2], QUERY_TILE), 1):
-        q1 = min(q0 + QUERY_TILE, q.shape[2])
-        out[:, :, q0:q1] = sdpa(q[:, :, q0:q1], k, v)
-        if chunk_index % 8 == 0:
+def global_attention(q, k, v, query_tile):
+    qh, kh, vh = (x.permute(1, 0, 2).unsqueeze(0) for x in (q, k, v))
+    out = torch.empty_like(qh)
+    for index, q0 in enumerate(range(0, qh.shape[2], query_tile), 1):
+        q1 = min(q0 + query_tile, qh.shape[2])
+        out[:, :, q0:q1] = sdpa(qh[:, :, q0:q1], kh, vh)
+        if index % 8 == 0:
             torch.cuda.synchronize()
     torch.cuda.synchronize()
     return out.squeeze(0).transpose(0, 1).contiguous()
@@ -52,37 +55,33 @@ def global_attention(q, k, v):
 
 def temporal_window_attention(q, k, v, *, text_audio_rows, video_frames,
                               spatial_rows, radius):
-    """Text/audio queries stay global; each video frame sees global text/audio
-    plus video keys from +/- radius latent frames.
-    """
     qh, kh, vh = (x.permute(1, 0, 2).unsqueeze(0) for x in (q, k, v))
     output = torch.empty_like(qh)
-    global_end = text_audio_rows
-    output[:, :, :global_end] = global_attention(
-        q[:global_end], k, v
+    output[:, :, :text_audio_rows] = global_attention(
+        q[:text_audio_rows], k, v, 128
     ).permute(1, 0, 2).unsqueeze(0)
 
     for frame in range(video_frames):
-        q0 = global_end + frame * spatial_rows
+        q0 = text_audio_rows + frame * spatial_rows
         q1 = q0 + spatial_rows
         first = max(0, frame - radius)
         last = min(video_frames, frame + radius + 1)
-        key0 = global_end + first * spatial_rows
-        key1 = global_end + last * spatial_rows
-        local_k = torch.cat((kh[:, :, :global_end], kh[:, :, key0:key1]), dim=2)
-        local_v = torch.cat((vh[:, :, :global_end], vh[:, :, key0:key1]), dim=2)
+        key0 = text_audio_rows + first * spatial_rows
+        key1 = text_audio_rows + last * spatial_rows
+        local_k = torch.cat((kh[:, :, :text_audio_rows], kh[:, :, key0:key1]), dim=2)
+        local_v = torch.cat((vh[:, :, :text_audio_rows], vh[:, :, key0:key1]), dim=2)
         output[:, :, q0:q1] = sdpa(qh[:, :, q0:q1], local_k, local_v)
     torch.cuda.synchronize()
     return output.squeeze(0).transpose(0, 1).contiguous()
 
 
-def measure(fn, repeats):
-    fn()  # warmup
+def measure(fn):
+    fn()
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     samples = []
     result = None
-    for _ in range(repeats):
+    for _ in range(REPEATS):
         start = time.perf_counter()
         current = fn()
         torch.cuda.synchronize()
@@ -94,11 +93,18 @@ def measure(fn, repeats):
     return result, statistics.median(samples), peak
 
 
+def report_drift(reference, candidate):
+    diff = (reference - candidate).abs()
+    cosine = F.cosine_similarity(
+        reference.reshape(1, -1), candidate.reshape(1, -1), dim=1
+    ).item()
+    return (
+        f"max={diff.max().item():.5g} mean={diff.mean().item():.5g} "
+        f"rms={diff.square().mean().sqrt().item():.5g} cosine={cosine:.7f}"
+    )
+
+
 def main():
-    # Edit these values here when testing; no command-line arguments required.
-    text_tokens = 256
-    radius = 2  # Five latent frames: current frame +/- 2.
-    repeats = 2
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is required")
 
@@ -108,56 +114,70 @@ def main():
     spatial_rows = (HEIGHT // 32) * (WIDTH // 32)
     video_rows = plan.latent_t * spatial_rows
     audio_rows = 2 * audio_t
-    text_audio_rows = text_tokens + audio_rows
+    text_audio_rows = TEXT_TOKENS + audio_rows
     sequence = text_audio_rows + video_rows
 
     print(
-        f"CONFIG | device={torch.cuda.get_device_name(0)} | {WIDTH}x{HEIGHT} "
-        f"| frames={frames} | latent_t={plan.latent_t} "
-        f"| spatial/frame={spatial_rows} | video={video_rows} "
-        f"| text_audio={text_audio_rows} | sequence={sequence} "
-        f"| temporal_radius={radius} | query_tile={QUERY_TILE}",
+        f"CONFIG | {torch.cuda.get_device_name(0)} | {WIDTH}x{HEIGHT} "
+        f"| frames={frames} latent_t={plan.latent_t} spatial/frame={spatial_rows} "
+        f"| text_audio={text_audio_rows} video={video_rows} seq={sequence}",
         flush=True,
     )
-    print("NOTE | windowed mode is approximate; production remains global", flush=True)
-
     torch.manual_seed(20261213)
     q = torch.randn(sequence, HEADS, HEAD_DIM, device="cuda", dtype=torch.float32)
     k = torch.randn_like(q)
     v = torch.randn_like(q)
 
-    print("RUN | global attention", flush=True)
-    out_global, t_global, m_global = measure(
-        lambda: global_attention(q, k, v), repeats
+    print("SECTION | exact global SDPA query-tile sweep", flush=True)
+    reference, ref_time, ref_peak = measure(
+        lambda: global_attention(q, k, v, 128)
     )
-    print(f"GLOBAL | median={t_global:.3f}s | peak_cuda={m_global:.0f}MiB", flush=True)
+    print(
+        f"REFERENCE | tile=128 time={ref_time:.3f}s peak={ref_peak:.0f}MiB",
+        flush=True,
+    )
+    for tile in EXACT_QUERY_TILES:
+        if tile == 128:
+            continue
+        try:
+            candidate, elapsed, peak = measure(
+                lambda tile=tile: global_attention(q, k, v, tile)
+            )
+            print(
+                f"EXACT | tile={tile} time={elapsed:.3f}s "
+                f"speedup={ref_time / elapsed:.2f}x peak={peak:.0f}MiB "
+                f"| {report_drift(reference, candidate)}",
+                flush=True,
+            )
+            del candidate
+        except torch.cuda.OutOfMemoryError:
+            print(f"EXACT | tile={tile} OUT_OF_MEMORY", flush=True)
+            torch.cuda.empty_cache()
+        gc.collect()
 
-    print("RUN | global text/audio + temporal-local video attention", flush=True)
-    out_local, t_local, m_local = measure(
-        lambda: temporal_window_attention(
-            q, k, v, text_audio_rows=text_audio_rows,
-            video_frames=plan.latent_t, spatial_rows=spatial_rows,
-            radius=radius,
-        ),
-        repeats,
-    )
-    diff = (out_global - out_local).abs()
-    cosine = F.cosine_similarity(
-        out_global.reshape(1, -1), out_local.reshape(1, -1), dim=1
-    ).item()
-    print(
-        f"WINDOWED | median={t_local:.3f}s | peak_cuda={m_local:.0f}MiB "
-        f"| speedup={t_global / t_local:.2f}x",
-        flush=True,
-    )
-    print(
-        f"DRIFT | max_abs={diff.max().item():.6g} "
-        f"| mean_abs={diff.mean().item():.6g} "
-        f"| rms_abs={diff.square().mean().sqrt().item():.6g} "
-        f"| cosine={cosine:.9f}",
-        flush=True,
-    )
-    print("RESULT | experimental only; no production changes", flush=True)
+    print("SECTION | approximate temporal-window sweep", flush=True)
+    for radius in TEMPORAL_RADII:
+        try:
+            candidate, elapsed, peak = measure(
+                lambda radius=radius: temporal_window_attention(
+                    q, k, v, text_audio_rows=text_audio_rows,
+                    video_frames=plan.latent_t, spatial_rows=spatial_rows,
+                    radius=radius,
+                )
+            )
+            print(
+                f"WINDOW | radius={radius} frames={2 * radius + 1} "
+                f"time={elapsed:.3f}s speedup={ref_time / elapsed:.2f}x "
+                f"peak={peak:.0f}MiB | {report_drift(reference, candidate)}",
+                flush=True,
+            )
+            del candidate
+        except torch.cuda.OutOfMemoryError:
+            print(f"WINDOW | radius={radius} OUT_OF_MEMORY", flush=True)
+            torch.cuda.empty_cache()
+        gc.collect()
+
+    print("RESULT | synthetic attention-only tests; production unchanged", flush=True)
 
 
 if __name__ == "__main__":
