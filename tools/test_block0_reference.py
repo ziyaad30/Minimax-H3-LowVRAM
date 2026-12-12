@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import gc
 import math
-import os
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +21,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from gguf import GGUFReader, GGMLQuantizationType
-from gguf.quants import Q4_K
 
 
 MODEL_PATH = Path(
