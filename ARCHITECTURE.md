@@ -1076,3 +1076,22 @@ Added temporary PyCharm test `tools/test_integrated_block0_rope_adaln.py` on mai
 - Runs chunked SDPA, attention output projection, gated residual, modality-conditioned MLP input, real gated FFN projections and gated residual.
 
 The test deliberately uses synthetic hidden states and illustrative 256 text rows. It is an integration correctness/performance gate for one block, not a complete model or generation proof. It does not run token refinement, all 50 blocks, denoising, final output heads, VAE or media generation. Keep the target at 512x288 / 121 frames. Run the test and record its actual VRAM/runtime before proceeding.
+
+
+## Integrated block-0 test result — real weights + AdaLN + partial RoPE
+
+User ran `tools/test_integrated_block0_rope_adaln.py` on NVIDIA GTX 1650 at 512x288, 121 frames, sequence length 5,268.
+
+PASS details:
+- Real block-0 Q4_K QKV, attention output, MLP-FC1 and MLP-FC2 projections.
+- Real BF16 norm1/norm2 and Q/K normalization vectors.
+- Real rank-8 AdaLN table, block-0 projection/bias, per-modality selection (separate illustrative video/audio timesteps).
+- Packed text/audio/video modality rows and 3-axis RoPE.
+- Partial RoPE applied to first 96 channels of each 128-dim head, leaving 32 channels unchanged.
+- Chunked SDPA, attention output projection, gated attention residual, gated FFN and MLP residual all finite.
+
+Measured: elapsed 4.546s; peak CUDA allocation 1,925.8 MB; QKV decode 0.78s; attention-output decode 0.28s; FC1 decode 0.99s; FC2 decode 0.54s; checksum 0.07275054.
+
+This is a single integrated transformer block with synthetic hidden states and illustrative text length. It does not validate the two token-refiner blocks, real Qwen3-VL embeddings, 50-block denoising, final heads, sampler trajectory, VAE, or generated media. It does not establish end-to-end VRAM feasibility.
+
+Next gate: integrate the full 50-block streaming pass at sequence 5,268 using synthetic hidden states but real weights, real AdaLN, modality timestep routing and partial RoPE. Keep one block's Q4_K row tiles streamed from GGUF, trim host memory at the already-validated cadence, and do not retain all block weights. Measure peak VRAM, system RAM, per-block progress, elapsed time and finite output. Do not increase resolution or start VAE/media work until this passes.
