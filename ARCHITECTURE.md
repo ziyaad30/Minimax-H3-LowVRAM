@@ -521,3 +521,17 @@ Next scaling target: 2048 mixed-modality tokens. This provides a stronger attent
 The temporary reference test is configured for 2048 packed tokens, with video/text/audio modality tags cycling and a 64-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache, and execution sequence.
 
 Run `tools/test_block0_reference.py` in PyCharm. Record total elapsed time, active-block decode time, peak CUDA allocation, host working set if available, and whether the output remains finite. Stop the run if system memory approaches exhaustion; do not change the sequence length or algorithm during the run.
+
+
+### Block-0 sequence scaling — 2048 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=923
+H3 block-0 real-weight execution: PASS | seq=2048 | modalities=video,text,audio | output=(2048, 5376) | checksum=-3981680.202344 | peak_vram_mb=715.2
+Resident host FP32 projections=1.436 GiB
+```
+
+The 2048-token mixed-modality real-weight block-0 test completed in 2.5 seconds total. Peak CUDA allocation was 715.2 MiB, while the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This is still a single isolated transformer block with deterministic synthetic inputs, not full FL2VA inference.
+
+Next scaling target: 4096 tokens. This is a more substantial attention-memory test; watch the GTX 1650's 4 GB VRAM and system RAM. Do not change the attention implementation or silently reduce sequence length if it fails.
