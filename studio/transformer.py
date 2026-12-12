@@ -19,6 +19,10 @@ import torch.nn.functional as F
 from gguf import GGUFReader, GGMLQuantizationType
 from gguf.quants import Q4_K
 
+from management.settings import (
+    TRANSFORMER_ROW_TILE, ATTENTION_QUERY_TILE, TRANSFORMER_CLEANUP_INTERVAL,
+)
+
 HIDDEN = 5376
 
 NUM_BLOCKS = 50
@@ -27,8 +31,8 @@ HEAD_DIM = 128
 INNER = HEADS * HEAD_DIM
 FFN = 14336
 RANK = 8
-DEFAULT_ROW_TILE = 512
-DEFAULT_QUERY_TILE = 128
+DEFAULT_ROW_TILE = TRANSFORMER_ROW_TILE
+DEFAULT_QUERY_TILE = ATTENTION_QUERY_TILE
 NORM_EPS = 1e-5
 
 
@@ -207,7 +211,7 @@ class H3Transformer:
         *,
         row_tile: int = DEFAULT_ROW_TILE,
         query_tile: int = DEFAULT_QUERY_TILE,
-        cleanup_interval: int = 4,
+        cleanup_interval: int = TRANSFORMER_CLEANUP_INTERVAL,
     ) -> None:
         if not torch.cuda.is_available():
             raise RuntimeError("H3Transformer requires CUDA")
