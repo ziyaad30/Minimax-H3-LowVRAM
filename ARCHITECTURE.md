@@ -325,3 +325,36 @@ The benchmark is deliberately limited to the four large Q4_K projections. It doe
 Safety note: the active four-matrix FP32 working set is approximately 1.44 GiB, plus bounded temporary decode tiles and the GGUF mapping. The script releases each worker-sweep allocation before starting the next and reports process memory; stop it if Windows system memory approaches exhaustion. The test is designed to avoid ever expanding the full checkpoint.
 
 **Decision gate:** use this run to determine whether decoding one active block and retaining its FP32 weights is practical, and whether the CPU worker setting remains beneficial at block scale. Do not treat the fastest worker count or cache policy as a final default until the full block path is measured.
+
+
+### Active-block FP32 cache schedule — measured
+
+User ran `tools/bench_block_cache_schedule.py` successfully on the target GTX 1650 / 16 GB Windows system.
+
+| CPU workers | Decode all four block-0 Q4_K projections |
+|---:|---:|
+| 1 | 3,224 ms |
+| 2 | 1,638 ms |
+| 4 | 1,171 ms |
+| 8 | **1,092 ms** |
+
+Final reload with 8 workers measured 1,040 ms. Four matrices occupy 1.436 GiB as FP32 host arrays. The bounded tile decoder completed without memory exhaustion.
+
+Resident-weight CUDA projection reuse (three passes averaged):
+- 4 tokens: 173 ms per pass
+- 64 tokens: 195 ms per pass
+- Peak CUDA allocation: 44.5 MiB
+
+Memory observations:
+- At full four-matrix residency during worker sweeps, process working set was approximately 1.69–2.19 GiB depending on worker count and allocator/page residency; process commit approximately 2.47 GiB.
+- Releasing each sweep allocation and trimming reduced working set to approximately 2 MiB, while process commit remained around 1.0 GiB. This illustrates that Windows working-set trimming does not necessarily release all committed/virtual allocations.
+- During final projection reuse: working set 1,835 MiB; process commit 2,772 MiB.
+- The active four-matrix FP32 cache is practical on this machine in isolation, but this benchmark does not include Gemma/text conditioning, VAE, video/audio activations, or other model buffers. Full-pipeline memory headroom is not yet established.
+
+Interpretation:
+- 8 workers are fastest, but only about 6.7% faster than 4 workers for this block decode. Keep worker count configurable; do not hardcode 8 as universally optimal.
+- Reusing resident host weights avoids repeating the approximately 1.04 s decode for every projection pass. The measured projection pass is approximately 0.17–0.20 s for the tested token counts.
+- CUDA residency stays tiny because only one 512-row weight tile is transferred at a time.
+- This validates decode/cache/projection scheduling for the four large matrices only. It is not a complete transformer block and does not yet validate attention, RoPE, QK normalization, joint video/audio attention, AdaLN, FFN residual composition, or denoising.
+
+**Next engineering gate:** implement a CPU reference for the complete block's non-quantized operations and tensor-shape flow, then integrate the four quantized projections into that reference block with parity tests. Before optimizing whole-model scheduling, determine the exact block operation order and layouts from a trustworthy implementation/checkpoint conversion source. Avoid inventing attention or residual semantics from tensor names alone.
