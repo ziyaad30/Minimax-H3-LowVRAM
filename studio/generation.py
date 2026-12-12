@@ -22,7 +22,8 @@ import torch
 from management.settings import (
     DIFFUSION_MODEL_PATH, TEXT_ENCODER_PATH, CLIP_PROJECTION_PATH,
     VIDEO_VAE_PATH, AUDIO_VAE_PATH, OUTPUT_DIR, DEFAULT_WIDTH, DEFAULT_HEIGHT,
-    DEFAULT_FPS, DEFAULT_STEPS, DEFAULT_SAMPLER, AUDIO_LATENT_RATE,
+    DEFAULT_FPS, DEFAULT_DURATION_SECONDS, DEFAULT_STEPS, DEFAULT_SAMPLER,
+    MIN_DURATION_SECONDS, MAX_DURATION_SECONDS, AUDIO_LATENT_RATE,
     VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT, validate_steps, validate_sampler,
 )
 from studio.memory import host_memory_snapshot, cuda_memory_snapshot
@@ -60,15 +61,15 @@ def _validate_request(request: dict) -> dict:
     width = integer("width", DEFAULT_WIDTH)
     height = integer("height", DEFAULT_HEIGHT)
     fps = integer("fps", DEFAULT_FPS)
-    duration = integer("duration", 5)
+    duration = integer("duration", DEFAULT_DURATION_SECONDS)
     steps = validate_steps(integer("steps", DEFAULT_STEPS))
     sampler = validate_sampler(request.get("sampler", DEFAULT_SAMPLER))
     seed = integer("seed", -1)
 
     if width < 64 or height < 64 or width % 32 or height % 32:
         raise ValueError("Width and height must be at least 64 and multiples of 32.")
-    if not 1 <= duration <= 20:
-        raise ValueError("Duration must be from 1 through 20 seconds.")
+    if not MIN_DURATION_SECONDS <= duration <= MAX_DURATION_SECONDS:
+        raise ValueError(f"Duration must be from {MIN_DURATION_SECONDS} through {MAX_DURATION_SECONDS} seconds.")
     if fps != DEFAULT_FPS:
         raise ValueError(f"This build currently supports {DEFAULT_FPS} FPS.")
     if seed < -1 or seed > 2**31 - 1:
@@ -125,6 +126,8 @@ def generate_video(request: dict, cancel: threading.Event,
     started = time.perf_counter()
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for MiniMax-H3 generation.")
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("FFmpeg was not found. Install FFmpeg and add it to PATH.")
     required = {
         "diffusion model": DIFFUSION_MODEL_PATH,
         "Qwen text encoder": TEXT_ENCODER_PATH,
@@ -200,7 +203,8 @@ def generate_video(request: dict, cancel: threading.Event,
             report("transformer", f"Transformer block {block}/50",
                    5 + int(block / 50 * 65), block=block, blocks=50,
                    block_elapsed=event.get("elapsed_s"),
-                   total_elapsed=event.get("total_elapsed_s"))
+                   total_elapsed=event.get("total_elapsed_s"),
+                   cuda_allocated_mib=event.get("cuda_mib"))
         elif stage == "model_forward_complete":
             report("denoise", f"Denoising step {event.get('step')}/{event.get('steps')}",
                    5 + int(event.get("step", 0) / cfg["steps"] * 70),
