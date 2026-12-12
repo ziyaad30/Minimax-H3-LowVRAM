@@ -152,17 +152,19 @@ def build_modulations(tensors, packed: dict) -> tuple[torch.Tensor, ...]:
     )
     curve_v = interpolate_table(table, TIMESTEP_VIDEO)
     curve_a = interpolate_table(table, TIMESTEP_AUDIO)
-    # Six contiguous parameter groups; each group has [video=0, text=1, audio=2].
-    # The pruned curve replaces the timestep MLP, so do not apply another SiLU.
-    mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(6, 3, HIDDEN)
-    mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(6, 3, HIDDEN)
+    # Official Diffusers reshapes to [rows, 6*hidden] then chunks the six
+    # parameters, establishing modality-major output rows: video, text, audio.
+    # The pruned rank-8 projection preserves that output-row ordering.
+    # The curve replaces the timestep MLP, so do not apply another SiLU.
+    mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
+    mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
     tags = packed["token_tags"].to("cuda")
     selected = torch.empty((packed["seq_len"], 6, HIDDEN), device="cuda", dtype=torch.float32)
     video_rows, text_rows, audio_rows = tags == 0, tags == 1, tags == 2
     for parameter_index in range(6):
-        selected[video_rows, parameter_index] = mod_v[parameter_index, 0]
-        selected[text_rows, parameter_index] = mod_v[parameter_index, 1]
-        selected[audio_rows, parameter_index] = mod_a[parameter_index, 2]
+        selected[video_rows, parameter_index] = mod_v[0, parameter_index]
+        selected[text_rows, parameter_index] = mod_v[1, parameter_index]
+        selected[audio_rows, parameter_index] = mod_a[2, parameter_index]
     del table, weight, bias, curve_v, curve_a, mod_v, mod_a, tags
     return selected.unbind(dim=1)
 
