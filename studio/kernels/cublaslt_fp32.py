@@ -35,7 +35,7 @@ def _initialize_msvc_environment() -> None:
         vc_env = _msvccompiler._get_vc_env("x86_amd64")
     except Exception as exc:
         raise RuntimeError(
-            "Could not initialize the x64 MSVC environment using the same 
+            "Could not initialize the x64 MSVC environment using the same "
             "setuptools helper used by PyTorch. "
             f"Underlying error: {type(exc).__name__}: {exc}"
         ) from exc
