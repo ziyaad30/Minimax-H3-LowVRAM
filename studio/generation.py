@@ -235,9 +235,12 @@ def generate_video(request: dict, cancel: threading.Event,
                    total_elapsed=round(elapsed_blocks, 2),
                    cuda_allocated_mib=event.get("cuda_mib"))
         elif stage == "model_forward_complete":
-            report("denoise", f"Denoising step {event.get('step')}/{event.get('steps')}",
-                   5 + int(event.get("step", 0) / cfg["steps"] * 70),
-                   step=event.get("step"), steps=cfg["steps"])
+            step = int(event.get("step", 0))
+            completed = min(total_blocks, step * 50)
+            report("denoise", f"Denoising step {step}/{cfg['steps']} complete",
+                   5 + int(completed / total_blocks * 70),
+                   step=step, steps=cfg["steps"], block=50, blocks=50,
+                   completed_blocks=completed, total_blocks=total_blocks)
         return True
 
     report("denoise", "Starting joint video + audio denoising", 5,
@@ -261,8 +264,11 @@ def generate_video(request: dict, cancel: threading.Event,
                     False if cancel.is_set() else (
                         report("denoise",
                                f"Step {event.get('step')}/{event.get('steps')} complete",
-                               5 + int(event.get("step", 0) / cfg["steps"] * 70),
-                               step=event.get("step"), steps=cfg["steps"])
+                               5 + int(min(total_blocks, int(event.get("step", 0)) * 50) / total_blocks * 70),
+                               step=event.get("step"), steps=event.get("steps"),
+                               block=50, blocks=50,
+                               completed_blocks=min(total_blocks, int(event.get("step", 0)) * 50),
+                               total_blocks=total_blocks)
                         if event.get("stage") == "step_complete" else True
                     )
                 ),
