@@ -65,22 +65,59 @@ torch::Tensor matmul(torch::Tensor x, torch::Tensor weight) {
     const auto key=key_for(m,n,k,x.get_device());
     cublasLtMatmulAlgo_t algo{};
     auto found=cache.find(key);
+    const float alpha=1.0f,beta=0.0f;
+    auto stream=at::cuda::getCurrentCUDAStream(x.get_device());
+
+    auto run_algo = [&](const cublasLtMatmulAlgo_t& candidate) -> cublasStatus_t {
+        return cublasLtMatmul(handle,op,&alpha,x.data_ptr<float>(),a,
+            weight.data_ptr<float>(),b,&beta,output.data_ptr<float>(),c,
+            output.data_ptr<float>(),c,&candidate,workspace.data_ptr(),WORKSPACE_BYTES,stream.stream());
+    };
+
     if(found!=cache.end()) {
         algo=found->second.algo;
+        CHECK_CUBLAS(run_algo(algo));
     } else {
+        // Heuristic order is not guaranteed to be fastest on every Turing shape.
+        // Time a small candidate set once per (M,N,K,device), then cache the winner.
         cublasLtMatmulHeuristicResult_t candidates[16];
         int returned=0;
         CHECK_CUBLAS(cublasLtMatmulAlgoGetHeuristic(handle,op,a,b,c,c,pref,16,candidates,&returned));
         TORCH_CHECK(returned>0,"cuBLASLt found no FP32 algorithm for shape ",m,"x",k," * ",k,"x",n);
-        algo=candidates[0].algo;
-        cache.emplace(key,CacheEntry{algo});
-    }
 
-    const float alpha=1.0f,beta=0.0f;
-    auto stream=at::cuda::getCurrentCUDAStream(x.get_device());
-    cublasStatus_t status=cublasLtMatmul(handle,op,&alpha,x.data_ptr<float>(),a,
-        weight.data_ptr<float>(),b,&beta,output.data_ptr<float>(),c,
-        output.data_ptr<float>(),c,&algo,workspace.data_ptr(),WORKSPACE_BYTES,stream.stream());
+        cudaEvent_t begin=nullptr, finish=nullptr;
+        CHECK_CUDA(cudaEventCreate(&begin));
+        CHECK_CUDA(cudaEventCreate(&finish));
+        float best_ms=std::numeric_limits<float>::max();
+        bool selected=false;
+        const int limit=std::min(returned,8);
+        for(int i=0;i<limit;++i) {
+            if(candidates[i].workspaceSize>WORKSPACE_BYTES) continue;
+            // One warm-up, then two event-timed executions on the active stream.
+            cublasStatus_t status=run_algo(candidates[i].algo);
+            if(status!=CUBLAS_STATUS_SUCCESS) { cudaGetLastError(); continue; }
+            if(cudaEventRecord(begin,stream.stream())!=cudaSuccess) continue;
+            status=run_algo(candidates[i].algo);
+            if(status!=CUBLAS_STATUS_SUCCESS) { cudaGetLastError(); continue; }
+            status=run_algo(candidates[i].algo);
+            if(status!=CUBLAS_STATUS_SUCCESS) { cudaGetLastError(); continue; }
+            if(cudaEventRecord(finish,stream.stream())!=cudaSuccess) continue;
+            if(cudaEventSynchronize(finish)!=cudaSuccess) { cudaGetLastError(); continue; }
+            float elapsed=0.0f;
+            if(cudaEventElapsedTime(&elapsed,begin,finish)!=cudaSuccess) continue;
+            elapsed*=0.5f;
+            if(elapsed<best_ms) {
+                best_ms=elapsed;
+                algo=candidates[i].algo;
+                selected=true;
+            }
+        }
+        cudaEventDestroy(begin);
+        cudaEventDestroy(finish);
+        TORCH_CHECK(selected,"cuBLASLt could not execute any candidate algorithm for shape ",m,"x",k," * ",k,"x",n);
+        cache.emplace(key,CacheEntry{algo});
+        CHECK_CUBLAS(run_algo(algo));
+    }
 
     cublasLtMatmulPreferenceDestroy(pref);
     cublasLtMatrixLayoutDestroy(a); cublasLtMatrixLayoutDestroy(b); cublasLtMatrixLayoutDestroy(c);
