@@ -187,10 +187,14 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
         3 * ATTN, HIDDEN, f"B{block_id:02d}-QKV", run_start, verbose=False
     )
     del normed, attn_input
-    q, k, v = qkv.split(ATTN, dim=-1)
-    q = rms_norm(q.reshape(SEQ, HEADS, HEAD_DIM).float(), q_norm).half()
-    k = rms_norm(k.reshape(SEQ, HEADS, HEAD_DIM).float(), k_norm).half()
-    v = v.reshape(SEQ, HEADS, HEAD_DIM)
+    # FL2VA reference layout is [tokens, heads, QKV, head_dim], not
+    # three contiguous [all-Q | all-K | all-V] sections.
+    qkv = qkv.reshape(SEQ, HEADS, 3, HEAD_DIM)
+    q = qkv[:, :, 0, :]
+    k = qkv[:, :, 1, :]
+    v = qkv[:, :, 2, :]
+    q = rms_norm(q.float(), q_norm).half()
+    k = rms_norm(k.float(), k_norm).half()
     q = apply_partial_rope(q, rope_cos, rope_sin)
     k = apply_partial_rope(k, rope_cos, rope_sin)
     q = q.permute(1, 0, 2).unsqueeze(0)
