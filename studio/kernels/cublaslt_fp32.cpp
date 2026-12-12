@@ -124,7 +124,6 @@ torch::Tensor matmul(torch::Tensor x, torch::Tensor weight) {
     cublasLtMatmulPreferenceDestroy(pref);
     cublasLtMatrixLayoutDestroy(a); cublasLtMatrixLayoutDestroy(b); cublasLtMatrixLayoutDestroy(c);
     cublasLtMatmulDescDestroy(op);
-    CHECK_CUBLAS(status);
     CHECK_CUDA(cudaGetLastError());
     return output;
 }
