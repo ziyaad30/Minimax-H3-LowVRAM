@@ -49,44 +49,37 @@ def benchmark_q4(reader: GGUFReader, args: argparse.Namespace) -> None:
         raise ValueError(f"{TARGET}: expected {expected} Q4_K blocks, got {raw.shape[0]}")
 
     rows = min(args.rows, OUT_FEATURES)
-    selected = np.ascontiguousarray(raw[:rows * blocks_per_row])
     x = torch.randn(args.tokens, IN_FEATURES, device="cuda", dtype=torch.float32)
     print(f"Q4_K projection | tensor={TARGET} | rows={rows} | tokens={args.tokens}")
     for tile in (128, 256, 512, 1024):
         samples = []
-        decode_ms = copy_ms = matmul_ms = 0.0
+        cpu_decode = gpu_work = 0.0
         for _ in range(args.repeats):
+            output = torch.empty((args.tokens, rows), device="cuda", dtype=torch.float32)
             torch.cuda.synchronize()
             start = time.perf_counter()
-            decoded = Q4_K.dequantize_blocks(selected.copy())
-            decode_done = time.perf_counter()
-            weight = torch.from_numpy(np.asarray(decoded, dtype=np.float32).reshape(rows, IN_FEATURES).copy()).to("cuda")
-            torch.cuda.synchronize()
-            copy_done = time.perf_counter()
-
-            output = torch.empty((args.tokens, rows), device="cuda", dtype=torch.float32)
+            decode_seconds = 0.0
             for row0 in range(0, rows, tile):
                 row1 = min(row0 + tile, rows)
-                # The current production path decodes and transfers one row tile at a time.
                 b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
+                decode_start = time.perf_counter()
                 tile_np = Q4_K.dequantize_blocks(raw[b0:b1].copy())
+                decode_seconds += time.perf_counter() - decode_start
                 tile_weight = torch.from_numpy(
                     np.asarray(tile_np, dtype=np.float32).reshape(row1 - row0, IN_FEATURES).copy()
                 ).to("cuda")
                 output[:, row0:row1].copy_(F.linear(x, tile_weight))
                 del tile_np, tile_weight
             torch.cuda.synchronize()
-            end = time.perf_counter()
-            decode_ms += decode_done - start
-            copy_ms += copy_done - decode_done
-            matmul_ms += end - copy_done
-            samples.append(end - start)
-            del decoded, weight, output
+            elapsed = time.perf_counter() - start
+            cpu_decode += decode_seconds
+            gpu_work += elapsed - decode_seconds
+            samples.append(elapsed)
+            del output
         print(
             f"  row_tile={tile:4d} total={median_ms(samples):7.1f}ms"
-            f" | sample_decode={decode_ms / args.repeats * 1000:6.1f}ms"
-            f" | full_decode+copy={copy_ms / args.repeats * 1000:6.1f}ms"
-            f" | tiled_project={matmul_ms / args.repeats * 1000:6.1f}ms"
+            f" | cpu_dequant={cpu_decode / args.repeats * 1000:7.1f}ms"
+            f" | h2d+matmul+sync={gpu_work / args.repeats * 1000:7.1f}ms"
         )
     del x
 
