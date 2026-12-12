@@ -18,7 +18,7 @@ from ctypes import (
 from pathlib import Path
 from typing import Callable
 
-from .adaln_cache import AdaLNPlanCache
+from .adaln_cache import AdaLNPlanCache, PLAN_BYTES
 
 import numpy as np
 import torch
@@ -283,7 +283,8 @@ def _block_modulations(
     timestep_audio: float,
     cache_key: tuple,
 ) -> tuple[torch.Tensor, ...]:
-    cached = _ADALN_PLAN_CACHE.get(cache_key, block_index)
+    cache_enabled = _ADALN_PLAN_CACHE.max_bytes >= PLAN_BYTES
+    cached = _ADALN_PLAN_CACHE.get(cache_key, block_index) if cache_enabled else None
     if cached is not None:
         video_mod, text_mod, audio_mod = cached.unbind(dim=0)
         del cached
@@ -300,9 +301,10 @@ def _block_modulations(
         mod_v = F.linear(curve_v.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
         mod_a = F.linear(curve_a.unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
         video_mod, text_mod, audio_mod = mod_v[0], mod_v[1], mod_a[2]
-        _ADALN_PLAN_CACHE.put(
-            cache_key, block_index, video_mod, text_mod, audio_mod
-        )
+        if cache_enabled:
+            _ADALN_PLAN_CACHE.put(
+                cache_key, block_index, video_mod, text_mod, audio_mod
+            )
         del weight, bias, curve_v, curve_a, mod_v, mod_a
 
     tags = token_tags.to("cuda")
