@@ -24,7 +24,7 @@ def _initialize_msvc_environment() -> None:
         return
 
     roots = []
-    program_files_x86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\\Program Files (x86)"))
+    program_files_x86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
     vswhere = program_files_x86 / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     if vswhere.is_file():
         result = subprocess.run(
@@ -49,7 +49,7 @@ def _initialize_msvc_environment() -> None:
         attempted.append(str(vcvars))
         # /s requires the command string's outer quotes; without them cmd.exe
         # can split the batch-file path and silently leave PATH unchanged.
-        command = f'"call "{vcvars}" -no_logo >nul && set"'
+        command = f'"call "{vcvars}" >nul && set"'
         result = subprocess.run(
             ["cmd.exe", "/d", "/s", "/c", command],
             capture_output=True, text=True, errors="replace", check=False,
