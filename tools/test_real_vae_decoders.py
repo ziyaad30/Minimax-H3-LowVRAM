@@ -1,6 +1,6 @@
 """Independent smoke test for the proven MiniMax-H3 video/audio VAE decoders.
 
-Uses deterministic zero latents at the production 512x288 / 121-frame geometry.
+Uses deterministic zero latents at the production 512x288 / 124-frame geometry.
 No latent or intermediate files are written.
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ from management.settings import (
     DEFAULT_HEIGHT,
     DEFAULT_WIDTH,
 )
+from studio.h3_native.vae import TemporalPlan
 from studio.audio_vae import H3AudioDecoder, SAMPLE_RATE, SAMPLES_PER_LATENT
 from studio.video_vae import H3VideoDecoder
 
@@ -32,7 +33,7 @@ def main() -> None:
 
     video_shape = (
         1, 24,
-        ((DEFAULT_FRAMES - 5) // 17) * 5 + 2,
+        TemporalPlan.of_frames(DEFAULT_FRAMES).latent_t,
         DEFAULT_HEIGHT // 16,
         DEFAULT_WIDTH // 16,
     )
