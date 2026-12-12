@@ -52,8 +52,10 @@ def main():
         torch.manual_seed(5376 + tokens)
         x = torch.randn((tokens, HIDDEN), device="cuda", dtype=torch.float32)
         weight = torch.randn((HIDDEN,), device="cuda", dtype=torch.float32)
-        scale = torch.randn_like(x) * 0.1
-        shift = torch.randn_like(x) * 0.1
+        # Match production: unbind() produces strided [tokens,hidden] views.
+        modulation = torch.randn((tokens, 6, HIDDEN), device="cuda", dtype=torch.float32) * 0.1
+        scale = modulation[:, 1, :]
+        shift = modulation[:, 4, :]
 
         expected = reference(x, weight, scale, shift)
         actual = rmsnorm_adaln(x, weight, scale, shift)
@@ -71,6 +73,7 @@ def main():
         fused_ms = median_ms(lambda: rmsnorm_adaln(x, weight, scale, shift))
         results.append({
             "tokens": tokens,
+            "strided_modulation": not scale.is_contiguous(),
             "parity": "PASS",
             "max_abs_error": round(max_error, 8),
             "mean_abs_error": round(mean_error, 8),
@@ -78,7 +81,7 @@ def main():
             "fused_ms": fused_ms,
             "speedup": round(reference_ms / fused_ms, 3) if fused_ms else None,
         })
-        del x, weight, scale, shift, expected, actual, difference
+        del x, weight, modulation, scale, shift, expected, actual, difference
         torch.cuda.empty_cache()
 
     print("H3_RMS_ADALN | results | " + json.dumps(results, separators=(",", ":")))
