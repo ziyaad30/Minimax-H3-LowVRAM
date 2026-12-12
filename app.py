@@ -123,8 +123,6 @@ class GenerationManager:
             self.telemetry_stop.wait(0.75)
 
     def cancel(self):
-
-    def cancel(self):
         with self.lock:
             if self.state["state"] != "running":
                 return False
