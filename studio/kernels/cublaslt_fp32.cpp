@@ -5,6 +5,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <string>
+#include <climits>
 #include <vector>
 
 #define CHECK_CUBLAS(expr) do { cublasStatus_t s=(expr); TORCH_CHECK(s==CUBLAS_STATUS_SUCCESS, "cuBLASLt error ", (int)s, " at ", #expr); } while(0)
@@ -53,9 +54,8 @@ torch::Tensor matmul(torch::Tensor x, torch::Tensor weight) {
     CHECK_CUBLAS(cublasLtMatrixLayoutCreate(&a,CUDA_R_32F,m,k,k));
     CHECK_CUBLAS(cublasLtMatrixLayoutCreate(&b,CUDA_R_32F,n,k,k));
     CHECK_CUBLAS(cublasLtMatrixLayoutCreate(&c,CUDA_R_32F,m,n,n));
-    CHECK_CUBLAS(cublasLtMatrixLayoutSetAttribute(a,CUBLASLT_MATRIX_LAYOUT_ORDER,
-        &(cublasLtOrder_t){CUBLASLT_ORDER_ROW},sizeof(cublasLtOrder_t)));
     cublasLtOrder_t row=CUBLASLT_ORDER_ROW;
+    CHECK_CUBLAS(cublasLtMatrixLayoutSetAttribute(a,CUBLASLT_MATRIX_LAYOUT_ORDER,&row,sizeof(row)));
     CHECK_CUBLAS(cublasLtMatrixLayoutSetAttribute(b,CUBLASLT_MATRIX_LAYOUT_ORDER,&row,sizeof(row)));
     CHECK_CUBLAS(cublasLtMatrixLayoutSetAttribute(c,CUBLASLT_MATRIX_LAYOUT_ORDER,&row,sizeof(row)));
     CHECK_CUBLAS(cublasLtMatmulPreferenceCreate(&pref));
