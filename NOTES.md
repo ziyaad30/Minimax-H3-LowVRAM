@@ -168,3 +168,10 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - Keep the 16:9, 9:16, and 1:1 aspect-ratio presets visually consistent: three equal-width buttons in one grid, with the active preset highlighted. Do not make portrait a full-width special-case button.
 - Keep CSS and JavaScript out of Python source. Use Flask `render_template()` and `url_for('static', ...)`.
 - Validate Python syntax and Flask route/template behavior before pushing app-layer changes; do not claim local GPU generation is tested by a web-layer smoke test.
+
+
+## 2026-12-12 — Four aspect-ratio presets
+
+- The creation UI has four equal-width aspect preset buttons, in this order: Landscape 16:9 (512x288), Portrait 4:5 (512x640), Square 1:1 (512x512), and Vertical 9:16 (288x512).
+- All preset dimensions remain multiples of 32. Exactly one preset is visibly active and exposes `aria-pressed=true`; selecting a preset updates the editable width and height fields and preview aspect.
+- Keep all four buttons equal width; do not make the vertical preset span the row.
