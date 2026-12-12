@@ -2,7 +2,7 @@
 """Focused H3 hot-path benchmarks; diagnostic only, never imported by the app.
 
 Measures the two expensive execution choices visible in the current transformer:
-1) Q4_K CPU dequantization + H2D copy + projection across row-tile sizes.
+1) The exact production CUDA Q4_K decode + projection across row-tile sizes.
 2) Chunked SDPA with current periodic CUDA synchronizations versus one final sync.
 
 Run from the repository root in the H3 environment:
@@ -21,7 +21,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from gguf import GGUFReader, GGMLQuantizationType
-from gguf.quants import Q4_K
+from studio.transformer import _decode_q4k_cuda
 
 from management.settings import DIFFUSION_MODEL_PATH
 
@@ -44,47 +44,37 @@ def benchmark_q4(reader: GGUFReader, args: argparse.Namespace) -> None:
 
     blocks_per_row = IN_FEATURES // 256
     raw = np.asarray(tensor.data).reshape(-1, BLOCK_BYTES)
-    expected = OUT_FEATURES * blocks_per_row
-    if raw.shape[0] != expected:
-        raise ValueError(f"{TARGET}: expected {expected} Q4_K blocks, got {raw.shape[0]}")
+    if raw.shape[0] != OUT_FEATURES * blocks_per_row:
+        raise ValueError(f"{TARGET}: unexpected Q4_K payload shape {raw.shape}")
 
     rows = min(args.rows, OUT_FEATURES)
     x = torch.randn(args.tokens, IN_FEATURES, device="cuda", dtype=torch.float32)
-    print(f"Q4_K projection | tensor={TARGET} | rows={rows} | tokens={args.tokens}")
-    for tile in (128, 256, 512, 1024):
+    print(f"Production CUDA Q4_K projection | tensor={TARGET} | rows={rows} | tokens={args.tokens}")
+    results = []
+    for tile in (128, 256, 512):
         samples = []
-        cpu_decode = gpu_work = 0.0
-        for _ in range(args.repeats):
+        for repeat in range(args.repeats):
             output = torch.empty((args.tokens, rows), device="cuda", dtype=torch.float32)
             torch.cuda.synchronize()
             start = time.perf_counter()
-            decode_seconds = 0.0
             for row0 in range(0, rows, tile):
                 row1 = min(row0 + tile, rows)
                 b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
-                decode_start = time.perf_counter()
-                tile_np = Q4_K.dequantize_blocks(raw[b0:b1].copy())
-                decode_seconds += time.perf_counter() - decode_start
-                tile_weight = torch.from_numpy(
-                    np.asarray(tile_np, dtype=np.float32).reshape(row1 - row0, IN_FEATURES).copy()
-                ).to("cuda")
-                output[:, row0:row1].copy_(F.linear(x, tile_weight))
-                del tile_np, tile_weight
-            if not bool(torch.isfinite(output).all()):
-                raise FloatingPointError("Q4_K projection produced NaN/Inf")
+                weight = _decode_q4k_cuda(raw[b0:b1], row1 - row0, IN_FEATURES)
+                output[:, row0:row1].copy_(F.linear(x, weight))
+                del weight
             torch.cuda.synchronize()
             elapsed = time.perf_counter() - start
-            cpu_decode += decode_seconds
-            gpu_work += elapsed - decode_seconds
+            if not bool(torch.isfinite(output).all()):
+                raise FloatingPointError("Production CUDA Q4_K projection produced NaN/Inf")
             samples.append(elapsed)
             del output
-        print(
-            f"  row_tile={tile:4d} total={median_ms(samples):7.1f}ms"
-            f" | cpu_dequant={cpu_decode / args.repeats * 1000:7.1f}ms"
-            f" | h2d+matmul+sync={gpu_work / args.repeats * 1000:7.1f}ms"
-        )
+        median = median_ms(samples)
+        results.append((median, tile))
+        print(f"  row_tile={tile:3d} total={median:8.1f}ms")
+    fastest, tile = min(results)
+    print(f"  FASTEST | row_tile={tile} | median={fastest:.1f}ms")
     del x
-
 
 def run_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
                   query_tile: int, sync_every_eight: bool) -> float:
@@ -126,7 +116,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tokens", type=int, default=128)
     parser.add_argument("--sequence", type=int, default=512)
-    parser.add_argument("--rows", type=int, default=1024)
+    parser.add_argument("--rows", type=int, default=OUT_FEATURES)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
     if min(args.tokens, args.sequence, args.rows, args.repeats) < 1:
