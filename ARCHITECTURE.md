@@ -156,4 +156,39 @@ Everything under `tools/` is development-only. These scripts are for audits, par
 - `tools/bench_q4_k_decoder_numpy.py`
 - `tools/bench_q4_k_decoder_direct.py`
 
-The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Row-chunked decoding did not materially reduce decode time on block 0 (approximately 1.8 seconds for all four Q4_K matrices). A bounded-tile vectorized NumPy decoder achieved exact parity and reduced block-0 four-projection decode time from 1,822 ms to 1,647 ms at 512 output rows (about 9.6%). The next experiment writes unpacked groups directly into the final FP32 output buffer to reduce intermediate allocations. Do not select a decoder until measured on the target machine. Do not select a decoder until measured on the target machine.
+The Triton prototype is experimental only and is not part of the selected FP32-first optimization path. Do not select a decoder until measured on the target machine.
+
+
+## Q4_K decoder benchmark findings — block 0
+
+All timings below were measured on the target Windows/GTX 1650 system against the four real block-0 Q4_K projection matrices (QKV, output, FFN FC1, FFN FC2). These are decoder microbenchmarks, not full-model or end-to-end generation timings.
+
+### Decoder parity and single-worker baselines
+
+- The independent Q4_K decoder matches `gguf-py` exactly on tested samples and representative matrix operations (maximum absolute error 0).
+- Vectorized NumPy bounded-tile decoding at 512 output rows: **1,647 ms** total for the four matrices versus **1,822 ms** for `gguf-py`; exact parity. This remains the best single-worker NumPy result recorded.
+- Direct-output NumPy decoding at 512 rows: **2,146 ms** total versus **1,914 ms** for `gguf-py`; exact parity. Writing directly into the final FP32 output buffer was slower and is not selected.
+- Earlier streamed Q4_K-to-FP32 tests showed approximately 1.8 seconds of decode time for the four matrices. Changing row tile sizes did not materially reduce decode time.
+
+### Parallel CPU decoding
+
+Latest test: `tools/bench_q4_k_decoder_parallel.py`, four block-0 matrices, 512-row tiles.
+
+| CPU workers | Total decode time |
+|---:|---:|
+| 1 | 1,904 ms |
+| 2 | 1,101 ms |
+| 4 | 801 ms |
+| 8 | 701 ms |
+
+The test reported identical checksum (`-1.20438`) for all worker counts, exact four-tensor parity, and a finite checksum.
+
+Observed scaling:
+- 2 workers: about 1.73× faster than 1 worker.
+- 4 workers: about 2.38× faster.
+- 8 workers: about 2.72× faster.
+- 8 workers is the fastest measured setting so far, but the gain from 4 to 8 workers is smaller than the gain from 1 to 4.
+
+**Current direction:** parallel CPU decoding is the strongest measured path so far. Keep the vectorized NumPy decoder as the verified single-worker reference, and investigate parallelizing its independent output tiles/tensors without changing Q4_K unpacking semantics. Preserve exact parity checks. Benchmark worker counts on the target machine; do not hardcode 8 workers as universally optimal. The direct-output decoder is not selected.
+
+These results support an FP32-first execution experiment: decode quantized tiles on CPU, transfer FP32 tiles for dense CUDA linear operations, and measure the complete projection path including decode, transfer, and compute. They do not yet establish that repeatedly decoding all 50 blocks per denoising step is fast enough. Avoid claiming end-to-end performance from these four-matrix block-0 measurements.
