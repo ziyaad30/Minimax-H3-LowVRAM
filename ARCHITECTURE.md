@@ -479,3 +479,17 @@ Next engineering milestone: validate the block implementation against an indepen
 After the six-token real-weight block-0 smoke test passed, the temporary test was scaled to 64 tokens. The modality tags now use a repeating video/text/audio pattern for arbitrary sequence lengths rather than a six-element hardcoded list. The synthetic position grid was widened to eight columns to avoid repeating the original tiny test layout immediately.
 
 Run `tools/test_block0_reference.py` in PyCharm. This remains a single-block synthetic-input validation; it measures whether attention and streamed projections remain finite at a more meaningful sequence length. Record runtime, peak CUDA VRAM, host working set and checksum. Do not interpret a pass as full FL2VA generation correctness.
+
+
+### Block-0 sequence scaling — 64 tokens PASS
+
+User-run result for the 64-token mixed video/text/audio sequence:
+```text
+active-block decode_ms=963
+H3 block-0 real-weight execution: PASS | seq=64 | modalities=video,text,audio | output=(64, 5376) | checksum=-140873.414783 | peak_vram_mb=55.3
+Resident host FP32 projections=1.436 GiB
+```
+
+The six-token and 64-token tests both pass with the same real block-0 Q4_K projection matrices, BF16 norms, rank-8 AdaLN parameters, QK norms, RoPE and gated SwiGLU path. The 64-token run completed in 1.5 seconds total with 55.3 MiB peak CUDA allocation. This remains deterministic synthetic input and is not a full-model correctness result.
+
+Next test increases the packed sequence to 512 tokens to measure attention/activation scaling on the target 4 GB GPU.
