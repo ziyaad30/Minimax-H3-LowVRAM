@@ -79,8 +79,11 @@ def main() -> None:
 
     log(started, "2/4 Apply real GGUF condition projection and token refiners")
     text_embeddings = refine_text_embeddings(text_states, DIFFUSION_MODEL_PATH, device="cuda")
+    # Release the original Qwen states before constructing transformer components.
     del text_states
     close_cached_encoder()
+    gc.collect()
+    torch.cuda.empty_cache()
     log(started, f"Refined conditioning={tuple(text_embeddings.shape)}")
 
     generator = torch.Generator(device="cpu").manual_seed(SEED)
