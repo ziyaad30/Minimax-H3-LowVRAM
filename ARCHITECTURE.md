@@ -1169,3 +1169,28 @@ Added temporary PyCharm test `tools/test_fl2va_block_reference.py`. It is delibe
 This is an implementation-conformance test for the local streaming projections and the reference block equations. Its hidden input is normalized synthetic data; it does NOT establish rank-8 AdaLN conversion parity against an unpruned checkpoint, real encoder/token-refiner/patch embedding correctness, or 50-block inference stability. Do not use it to claim those milestones. Run in PyCharm: `tools/test_fl2va_block_reference.py`.
 
 The earlier 50-block synthetic-stack test is not the current validation gate. Do not ask the user to rerun it while the one-block reference-equation gate is being established.
+
+
+## 2026-12-12 — Proven Qwen3-VL + ClipProj encoder port
+
+Added `studio/text_encoder.py`, an isolated port of the user's proven `LowVRAM-MiniMax-H3/engine/text_encoder.py` conditioning implementation. The new project does not import the old repository or its generation pipeline.
+
+Verified source behavior carried over:
+- Custom `llama-cpp-python` binding must expose `llama_get_layer_output`.
+- Qwen3-VL 4B GGUF produces 2,560-wide layer output, retrieved directly from the llama context.
+- Learned ClipProj safetensors contain `W`, `mean_in`, `std_in`, `mean_out`, `std_out`, and `sink_out`.
+- ClipProj maps 2,560 → 5,120, applies the learned input/output statistics, and replaces the first token row with `sink_out`.
+- Output contract is CPU FP32 `[1, token_count, 5120]`.
+- Supports unloading Qwen after encoding (default) or retaining a cached encoder instance.
+- Includes strict file, tensor-shape, token-count, hidden-width, and finite-value checks.
+
+Added `tools/test_text_encoder.py` as a PyCharm smoke test using the known model paths:
+`models/text_encoders/Qwen3VL-4B-Instruct-Q4_K_M.gguf` and
+`models/clip_projections/mmh3-4b-ClipProj-v3.1.safetensors`.
+
+The next conditioning stages are not claimed implemented yet. The authoritative FL2VA reference establishes:
+1. `condition_proj: 5120 → 5376`.
+2. Two token-refiner blocks, each with RMSNorm → full non-causal self-attention → residual, then RMSNorm → SwiGLU MLP → residual.
+3. `token_refiner.final_norm`.
+
+Official tensor names are `condition_proj.{weight,bias}`, `token_refiner.blocks.{0,1}.*`, and `token_refiner.final_norm.weight`. Before implementing their GGUF readers/kernels, inspect the actual local GGUF tensor types, dimension order, and quantization for these exact names; do not infer them from the official safetensors index. Reference implementation: VeOmni commit `1f557cba23191bba15b28728f3e201e96083b3fa`, `minimax_h3_dit.py`.
