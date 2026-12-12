@@ -577,3 +577,10 @@ Resident host FP32 projections=1.436 GiB
 The 5120-token mixed-modality real-weight block-0 test completed in 5.0 seconds total. Peak CUDA allocation was 1770.7 MiB, while the active-block FP32 host projection cache remained 1.436 GiB. Output validation passed. This remains an isolated block test with deterministic synthetic inputs, not end-to-end model inference.
 
 Peak CUDA allocation continues to rise with sequence length: 1417.5 MiB at 4096 tokens and 1770.7 MiB at 5120 tokens. Next target is 6144 tokens, a 20% increment. Continue monitoring total GPU use, not only this test's PyTorch peak, because the desktop and CUDA context also consume VRAM.
+
+
+### Next block-0 test — 6144-token mixed-modality sequence
+
+The temporary reference test is configured for 6144 packed tokens, with video/text/audio modality tags cycling and a 192-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache and attention implementation.
+
+This is a 20% increment over the 5120-token pass (1770.7 MiB peak CUDA allocation). Run `tools/test_block0_reference.py` in PyCharm. Check total GPU memory in Task Manager or `nvidia-smi` before starting; stop if total use approaches 3.5 GiB, leaving headroom below the 4 GiB device limit. Also watch system RAM and paging.
