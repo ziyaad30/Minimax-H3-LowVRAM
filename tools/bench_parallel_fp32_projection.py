@@ -103,7 +103,7 @@ def validate_decoder(reader: GGUFReader) -> None:
 
 def run_case(reader: GGUFReader, workers: int, token_count: int) -> tuple[float, float]:
     generator = torch.Generator(device="cpu").manual_seed(20261212 + token_count)
-    total_checksum = 0.0
+    checksum_gpu = torch.zeros((), device="cuda", dtype=torch.float32)
     start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for suffix, (out_features, in_features) in TARGETS.items():
@@ -116,10 +116,11 @@ def run_case(reader: GGUFReader, workers: int, token_count: int) -> tuple[float,
                     rows = decoded.shape[0] // (in_features // 256)
                     weight = torch.from_numpy(decoded.reshape(rows, in_features)).to("cuda")
                     result = F.linear(x, weight)
-                    total_checksum += float(result[0, 0].detach().cpu())
+                    checksum_gpu.add_(result[0, 0])
                     del result, weight, decoded
             del x
     torch.cuda.synchronize()
+    total_checksum = float(checksum_gpu.item())
     elapsed = (time.perf_counter() - start) * 1000.0
     if not math.isfinite(total_checksum):
         raise AssertionError("Non-finite projection checksum")
