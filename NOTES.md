@@ -25,6 +25,15 @@ These notes are persistent project constraints. Read them before changing, refac
 - Tests should exercise the production implementation. Do not let a production refactor silently remove functionality previously covered by a working test.
 - After a refactor, inspect the diff specifically for removed functionality and run the relevant regression tests before declaring success.
 
+
+## VAE load ordering and denoising isolation
+
+- Do not construct, preload, or load either Video VAE or Audio VAE before joint transformer denoising has completed and the transformer has been closed/offloaded.
+- The Video VAE may load only after denoising; close and release it before loading the Audio VAE.
+- Keep VAE decoder imports lazy in end-to-end tests where practical, so VAE modules are not initialized during text encoding or denoising.
+- File-existence checks do not count as model loading; do not read checkpoint weights or instantiate decoder objects before the decode stage.
+- Memory investigations must report process RSS/system available memory and CUDA allocated/reserved memory immediately after Qwen/Llama closes, after conditioning refinement, after transformer construction, and after transformer close. Do not infer successful offload from a close call alone.
+
 ## Generation requirements
 
 - The FL2VA pipeline must support both Euler and RES Multistep schedulers.
