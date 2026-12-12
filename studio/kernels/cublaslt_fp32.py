@@ -19,73 +19,41 @@ _LOCK = threading.Lock()
 
 
 def _initialize_msvc_environment() -> None:
-    """Import the x64 MSVC environment into this Python process."""
+    """Load the x64 MSVC environment using the same distutils helper as PyTorch."""
     if os.name != "nt" or shutil.which("cl.exe") or shutil.which("cl"):
         return
 
-    roots = []
-    program_files_x86 = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-    vswhere = program_files_x86 / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
-    if vswhere.is_file():
-        result = subprocess.run(
-            [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
-            capture_output=True, text=True, errors="replace", check=False,
-        )
-        if result.returncode == 0:
-            roots.extend(Path(line.strip()) for line in result.stdout.splitlines() if line.strip())
+    # PyTorch's cpp_extension uses this setuptools helper on Windows to
+    # initialize MSVC for Ninja builds. Avoid spawning cmd.exe and parsing
+    # `set` output: that handoff was the source of repeated failures.
+    try:
+        try:
+            from setuptools._distutils import _msvccompiler
+        except ImportError:
+            from distutils import _msvccompiler
 
-    if os.environ.get("VSINSTALLDIR"):
-        roots.insert(0, Path(os.environ["VSINSTALLDIR"]))
-    roots.extend(
-        program_files_x86 / "Microsoft Visual Studio" / "2022" / edition
-        for edition in ("BuildTools", "Community", "Professional", "Enterprise")
-    )
+        vc_env = _msvccompiler._get_vc_env("x86_amd64")
+    except Exception as exc:
+        raise RuntimeError(
+            "Could not initialize the x64 MSVC environment using the same 
+            "setuptools helper used by PyTorch. "
+            f"Underlying error: {type(exc).__name__}: {exc}"
+        ) from exc
 
-    attempted = []
-    diagnostics = []
-    for root in dict.fromkeys(roots):
-        vcvars = root / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
-        if not vcvars.is_file():
-            continue
-        attempted.append(str(vcvars))
-        # cmd.exe /s /c needs the complete command wrapped in outer quotes.
-        # Keep vcvars output visible to Python so the resulting environment can
-        # be imported and validated in this process.
-        command = f'"call "{vcvars}" && set"'
-        result = subprocess.run(
-            ["cmd.exe", "/d", "/s", "/c", command],
-            capture_output=True, text=True, errors="replace", check=False,
-        )
-        if result.returncode != 0:
-            diagnostics.append(
-                f"{vcvars}: exit={result.returncode}; "
-                f"{(result.stderr.strip() or result.stdout.strip())[-500:]}"
-            )
-            continue
+    # _get_vc_env returns the complete compiler environment. Merge it
+    # without discarding Python/Conda variables already present.
+    normalized = {str(k).upper(): str(v) for k, v in vc_env.items()}
+    for key, value in os.environ.items():
+        normalized.setdefault(key.upper(), value)
+    os.environ.update(normalized)
 
-        imported = {}
-        for line in result.stdout.splitlines():
-            if "=" in line and not line.startswith("="):
-                key, value = line.split("=", 1)
-                imported[key] = value
-        path_value = next((v for k, v in imported.items() if k.upper() == "PATH"), "")
-        compiler = shutil.which("cl.exe", path=path_value) or shutil.which("cl", path=path_value)
-        if not compiler:
-            diagnostics.append(
-                f"{vcvars}: vcvars ran but cl.exe was not found in captured PATH; "
-                f"VCToolsInstallDir={imported.get('VCToolsInstallDir', '<missing>')}"
-            )
-            continue
-
-        os.environ.update(imported)
-        if shutil.which("cl.exe") or shutil.which("cl"):
-            return
-
-    tried = "; ".join(attempted) if attempted else "no vcvars64.bat found"
-    raise RuntimeError(
-        "Could not initialize MSVC automatically from PyCharm. "
-        f"Checked: {tried}. {' | '.join(diagnostics)}"
-    )
+    if not (shutil.which("cl.exe") or shutil.which("cl")):
+        compiler_path = next((v for k, v in normalized.items() if k == "PATH"), "")
+        compiler = shutil.which("cl.exe", path=compiler_path) or shutil.which("cl", path=compiler_path)
+        if compiler:
+            os.environ["PATH"] = compiler_path
+        else:
+            raise RuntimeError("MSVC helper returned an environment but cl.exe is still not discoverable.")
 
 def _load():
     global _EXTENSION
