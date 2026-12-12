@@ -9,8 +9,7 @@ come from the real FL2VA GGUF. This validates the complete 50-block transformer 
 from __future__ import annotations
 
 import gc
-import ctypes
-from ctypes import wintypes
+from ctypes import Structure, c_size_t, WinDLL, CDLL, POINTER, sizeof, byref, WinError, c_int, util as ctypes_util, wintypes
 import os
 import math
 import time
@@ -61,19 +60,19 @@ def log(start: float, message: str) -> None:
     print(f"[{time.perf_counter()-start:6.1f}s] {message}", flush=True)
 
 
-class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+class PROCESS_MEMORY_COUNTERS_EX(Structure):
     _fields_ = [
         ("cb", wintypes.DWORD),
         ("PageFaultCount", wintypes.DWORD),
-        ("PeakWorkingSetSize", ctypes.c_size_t),
-        ("WorkingSetSize", ctypes.c_size_t),
-        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-        ("PagefileUsage", ctypes.c_size_t),
-        ("PeakPagefileUsage", ctypes.c_size_t),
-        ("PrivateUsage", ctypes.c_size_t),
+        ("PeakWorkingSetSize", c_size_t),
+        ("WorkingSetSize", c_size_t),
+        ("QuotaPeakPagedPoolUsage", c_size_t),
+        ("QuotaPagedPoolUsage", c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", c_size_t),
+        ("QuotaNonPagedPoolUsage", c_size_t),
+        ("PagefileUsage", c_size_t),
+        ("PeakPagefileUsage", c_size_t),
+        ("PrivateUsage", c_size_t),
     ]
 
 
@@ -81,17 +80,17 @@ def process_memory_mb() -> tuple[float, float]:
     """Return current working-set and private-commit usage in MiB."""
     if os.name != "nt":
         return 0.0, 0.0
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32 = WinDLL("kernel32", use_last_error=True)
+    psapi = WinDLL("psapi", use_last_error=True)
     process = kernel32.GetCurrentProcess()
     counters = PROCESS_MEMORY_COUNTERS_EX()
-    counters.cb = ctypes.sizeof(counters)
+    counters.cb = sizeof(counters)
     psapi.GetProcessMemoryInfo.argtypes = [
-        wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS_EX), wintypes.DWORD
+        wintypes.HANDLE, POINTER(PROCESS_MEMORY_COUNTERS_EX), wintypes.DWORD
     ]
     psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
-    if not psapi.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb):
-        raise ctypes.WinError(ctypes.get_last_error())
+    if not psapi.GetProcessMemoryInfo(process, byref(counters), counters.cb):
+        raise WinError(ctypes_util.get_last_error())
     return counters.WorkingSetSize / 2**20, counters.PrivateUsage / 2**20
 
 
@@ -101,24 +100,24 @@ def trim_host_memory() -> str:
     if os.name == "nt":
         try:
             before_ws, before_private = process_memory_mb()
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32 = WinDLL("kernel32", use_last_error=True)
+            psapi = WinDLL("psapi", use_last_error=True)
             process = kernel32.GetCurrentProcess()
 
             # Return free C-runtime heap pages to Windows where possible.
             heap_results = []
             for runtime_name in ("ucrtbase", "msvcrt"):
                 try:
-                    runtime = ctypes.CDLL(runtime_name)
+                    runtime = CDLL(runtime_name)
                     heapmin = runtime._heapmin
-                    heapmin.restype = ctypes.c_int
+                    heapmin.restype = c_int
                     heap_results.append(f"{runtime_name}={heapmin()}")
                 except (AttributeError, OSError):
                     heap_results.append(f"{runtime_name}=n/a")
 
             kernel32.GetProcessHeap.restype = wintypes.HANDLE
             kernel32.HeapCompact.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-            kernel32.HeapCompact.restype = ctypes.c_size_t
+            kernel32.HeapCompact.restype = c_size_t
             compacted = kernel32.HeapCompact(kernel32.GetProcessHeap(), 0)
 
             psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
@@ -135,10 +134,9 @@ def trim_host_memory() -> str:
         except Exception as exc:
             return f"trim-error:{type(exc).__name__}:{exc}"
     try:
-        import ctypes.util
-        libc_name = ctypes.util.find_library("c")
+        libc_name = ctypes_util.find_library("c")
         if libc_name:
-            libc = ctypes.CDLL(libc_name)
+            libc = CDLL(libc_name)
             if hasattr(libc, "malloc_trim"):
                 released = libc.malloc_trim(0)
                 return f"malloc_trim={released}"
