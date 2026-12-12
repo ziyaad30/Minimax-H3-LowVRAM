@@ -94,3 +94,15 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - These are requested timeline frame counts, not permission to bypass the H3 VAE's temporal geometry. Use `TemporalPlan.of_frames()` / the codec's supported temporal ladder to determine latent T and the exact decoded frame count. Keep audio latent duration aligned to the same requested duration and FPS.
 - When documenting or testing a duration, report requested seconds/FPS/frame count, planned latent T, actual decoded video frames, and audio sample count. Do not silently round a 15- or 20-second request down to the current 124-frame default.
 - Before claiming 15- or 20-second generation works, validate the complete joint FL2VA path and both VAEs at the corresponding geometry on the target low-VRAM hardware.
+
+
+## 2026-12-12 — First production H3 Studio application
+
+- `app.py` is the local browser UI based on `mock_app.py`; Generate and Cancel call the real local generation manager rather than simulating progress.
+- `studio/generation.py` wires Qwen3-VL/ClipProj conditioning, the production joint FL2VA sampler and 50-block transformer, then the proven Video VAE and Audio VAE decoders, and FFmpeg MP4/audio mux.
+- Video VAE and Audio VAE imports/weights remain deferred until joint denoising completes and the transformer has closed. Video VAE closes before Audio VAE loads.
+- The app provides 16:9, 9:16 and 1:1 presets, editable dimensions, whole-second duration from 1–20 seconds, 1–20 denoising steps, Euler/RES Multistep, and random or fixed seed.
+- Requested duration/frame count and actual VAE-decoded frame count are shown separately. The VAE temporal ladder is authoritative; the app does not claim exact frame counts unsupported by the codec.
+- The player uses the browser's native video controls; generated stereo audio is muxed into the MP4. No separate audio player is provided.
+- FFmpeg must be installed and available on PATH. No intermediate latent/debug `.pt` files are written.
+- The production app has been committed but still requires local end-to-end validation on the target GTX 1650 / 16 GB RAM machine. Do not claim full generation is verified until the user runs it.
