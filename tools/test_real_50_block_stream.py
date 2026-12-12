@@ -457,7 +457,8 @@ def main() -> None:
     finally:
         heads.close()
 
-    print(f"RESULT blocks=50 final_heads=PASS text_tokens={text_len} audio_rows={audio_count} video_rows={packed[\"video_rows\"]} seq={seq} peak_cuda_mb={peak:.1f} elapsed_s={time.perf_counter()-start:.1f}", flush=True)
+    video_count = packed["video_rows"]
+    print(f"RESULT blocks=50 final_heads=PASS text_tokens={text_len} audio_rows={audio_count} video_rows={video_count} seq={seq} peak_cuda_mb={peak:.1f} elapsed_s={time.perf_counter()-start:.1f}", flush=True)
     print("LIMIT: latents are synthetic; joint denoising, VAE decode and media generation are not run.", flush=True)
     del x, target_hidden, final_table, final_modulation, audio_prediction, video_prediction, audio_all, video_all
     del tensors, reader, rope_cos, rope_sin
