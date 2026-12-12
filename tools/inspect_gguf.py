@@ -40,6 +40,11 @@ def compare_official_index(gguf_names: set[str]) -> dict:
 
     missing_from_gguf = sorted(official_names - gguf_names)
     additional_in_gguf = sorted(gguf_names - official_names)
+    expected_time_keys = {
+        "time_embedder.proj_in.weight", "time_embedder.proj_in.bias",
+        "time_embedder.proj_out.weight", "time_embedder.proj_out.bias",
+    }
+    pruned_rank8 = expected_time_keys.issubset(set(missing_from_gguf)) and "adaln_t_table" in additional_in_gguf
     return {
         "status": "compared",
         "source": OFFICIAL_INDEX_URL,
@@ -49,7 +54,12 @@ def compare_official_index(gguf_names: set[str]) -> dict:
         "missing_from_gguf": missing_from_gguf,
         "additional_in_gguf": additional_in_gguf,
         "count_delta_official_minus_gguf": len(official_names) - len(gguf_names),
-        "note": "Name-only comparison; does not establish shape equivalence or intentional pruning.",
+        "format_detection": "pruned_rank8_adaln" if pruned_rank8 else "unclassified",
+        "pruning_explanation": (
+            "Four full time_embedder tensors are replaced by adaln_t_table; per-layer AdaLN projection weights are rank-8 compressed. Net tensor-count change: -3."
+            if pruned_rank8 else None
+        ),
+        "note": "Name comparison plus local GGUF shape audit; no tensor payloads are read.",
     }
 
 
@@ -130,6 +140,17 @@ def main() -> None:
         "block_families": family_reports,
         "all_tensors": all_tensors,
         "official_index_comparison": official_comparison,
+        "adaln_format_audit": {
+            "table_shape_gguf_order": next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "adaln_t_table"), None),
+            "block_projection_weight_shape_gguf_order": next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "blocks.0.adaln_proj.linear.weight"), None),
+            "expected_logical_table_shape": [1025, 8],
+            "expected_logical_projection_shape": [96768, 8],
+            "status": "rank8_pruned_layout" if (
+                next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "adaln_t_table"), None) == [8, 1025]
+                and next((t["shape_gguf_order"] for t in all_tensors if t["name"] == "blocks.0.adaln_proj.linear.weight"), None) == [8, 96768]
+            ) else "shape_unverified",
+            "note": "GGUF dimensions are reversed relative to logical PyTorch shapes.",
+        },
     }
     report_path = args.report or Path("reports") / f"{args.gguf.stem}_audit.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,6 +168,7 @@ def main() -> None:
         ],
         "block_families": family_reports,
         "official_index_comparison": official_comparison,
+        "adaln_format_audit": report["adaln_format_audit"],
         "full_inventory_report": str(report_path),
     }
     print(json.dumps(summary, separators=(",", ":"), ensure_ascii=False))
