@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect all real rank-8 AdaLN projections at the failing test timesteps.
+"""Inspect per-group real rank-8 AdaLN modulation at the failing test timesteps.
 
 Temporary diagnostic only. Compares the pruned-table interpretation (direct
 projection) with the generic full-checkpoint path (an additional SiLU) without
@@ -70,16 +70,18 @@ def main() -> None:
         silu_v = F.linear(F.silu(cv).unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
         silu_a = F.linear(F.silu(ca).unsqueeze(0), weight, bias).reshape(3, 6, HIDDEN)
 
-        direct = torch.cat((direct_v.flatten(), direct_a.flatten()))
-        extra = torch.cat((silu_v.flatten(), silu_a.flatten()))
-        dm, dx = stats(direct)
-        em, ex = stats(extra)
-        print(
-            f"B{block_id + 1:02d}/50 direct mean/max={dm:.4g}/{dx:.4g} "
-            f"extra_silu={em:.4g}/{ex:.4g}",
-            flush=True,
-        )
-        del weight, bias, direct_v, direct_a, silu_v, silu_a, direct, extra
+        # The six output groups are shift/scale/gate for attention, then
+        # shift/scale/gate for the MLP. Report them separately: gate growth
+        # changes residual contribution, while scale/shift changes branch input.
+        direct = torch.stack((direct_v, direct_a), dim=0)
+        labels = ("attn_shift", "attn_scale", "attn_gate",
+                  "mlp_shift", "mlp_scale", "mlp_gate")
+        parts = []
+        for index, label in enumerate(labels):
+            mean_abs, max_abs = stats(direct[:, :, index, :])
+            parts.append(f"{label}={mean_abs:.3g}/{max_abs:.3g}")
+        print(f"B{block_id + 1:02d}/50 " + " ".join(parts), flush=True)
+        del weight, bias, direct_v, direct_a, silu_v, silu_a, direct
 
     print(f"RESULT AdaLN inspection PASS | elapsed={time.perf_counter()-start:.1f}s", flush=True)
 
