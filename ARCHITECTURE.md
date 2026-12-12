@@ -1045,3 +1045,21 @@ Added `tools/test_fl2va_timestep_rope.py`. It constructs the no-keyframe 512x288
 Important distinction: the released full checkpoint's AdaLN path applies SiLU to the time embedding before its linear projection. The pruned GGUF table represents the already-SiLU-transformed time curve, so the rank-8 runtime must interpolate the table and project directly without applying a second SiLU. The earlier standalone rank-8 test passed this representation check at t=0.37.
 
 Next validation: run `tools/test_fl2va_timestep_rope.py`. If it passes, integrate these verified timestep indices, modulation order and RoPE positions into the real block-0 component test, preserving the same 512x288 target. Do not increase resolution.
+
+
+## FL2VA packed positions, 3-axis RoPE and scheduler/AdaLN routing — passed
+
+User ran `tools/test_fl2va_timestep_rope.py` on the GTX 1650 at the fixed 512x288 / 121-frame target. The test built the no-keyframe packed metadata (256 illustrative text + 404 stereo audio + 4,608 video rows = 5,268), generated the 3-axis RoPE frequency tensor, loaded the real rank-8 AdaLN table and block-0 projection, and exercised 2-, 4-, 8- and 16-step shifted video/audio schedules.
+
+Measured:
+- Packed layout: 5,268 rows; video=4,608, audio=404, illustrative text=256.
+- RoPE frequency shape: [5,268, 96], composed from temporal, height and width axes with 16 inverse frequencies per axis and duplicated half frequencies.
+- Real GGUF AdaLN table [1,025, 8] and block-0 projection [96,768, 8] loaded successfully.
+- Per-modality timestep routing and combined timestep/modality indexing passed for 2, 4, 8 and 16 steps.
+- Peak CUDA allocation: 1,962.7 MB; elapsed: 1.594 s; checksum: -0.00033105.
+
+Interpretation of the reported `unique_t=2`: this is the number of distinct modality timesteps in the final loop iteration, not the number of unique timesteps over the entire schedule. At the first iteration both shifted schedules start at sigma=1 and therefore t=0; at later iterations the video and audio shifts generally produce two distinct values. The test checks routing inside every iteration. The count alone does not establish the complete scheduler trajectory against a reference implementation.
+
+Important limitations: the text length is illustrative; hidden states are synthetic; the test computes RoPE frequencies but does not apply rotary embedding to real projected Q/K; it does not run the Q4_K attention/FFN projections, complete block, denoising loop, VAE, or media generation.
+
+Next correctness gate: inspect and reproduce the pinned implementation's exact partial-RoPE operator convention (rotation layout, frequency broadcasting and dtype) before combining it with the already-passing real Q4_K block-0 projections and rank-8 AdaLN. Then run one integrated block-0 pass with real weights, packed token tags, per-modality AdaLN, applied multimodal RoPE, chunked SDPA and FFN. Keep 512x288 / 121 frames; do not increase resolution or claim end-to-end feasibility from the current metadata pass.
