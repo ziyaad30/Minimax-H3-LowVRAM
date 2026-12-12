@@ -228,3 +228,15 @@ Interpretation:
 - These timings cover four projections in one transformer block only. They do not include attention, norms, AdaLN, token refinement, VAEs, conditioning, or all 50 blocks, and must not be extrapolated as full-generation timings.
 
 **Updated optimization decision:** retain vectorized NumPy Q4_K decoding with bounded tiles and parallel CPU workers as the leading measured candidate; 8 workers is the current fastest tested setting on this machine, not a universal hardcoded default. Next, profile/implement the full transformer-block operations around these projections and verify intermediate tensor parity before attempting full generation.
+
+
+### Follow-on: combined projection benchmark confirmed parallel speedup
+
+The combined CPU-decode + FP32 CUDA projection benchmark passed for both 4 and 64 input tokens. Exact decoder parity passed; per-token-count checksums matched across all worker counts.
+
+| Tokens | 1 worker | 2 workers | 4 workers | 8 workers |
+|---:|---:|---:|---:|---:|
+| 4 | 1,893 ms | 1,248 ms | 939 ms | **846 ms** |
+| 64 | 1,839 ms | 1,303 ms | 967 ms | **850 ms** |
+
+Eight workers delivered approximately 2.24× speedup at 4 tokens and 2.16× at 64 tokens compared with one worker. The 4→8 worker improvement was approximately 9.9% and 12.1%, respectively. Peak CUDA allocation was 39.8 MB. This is strong evidence for parallel CPU decode feeding dense FP32 CUDA projections, but remains limited to four block-0 projections.
