@@ -36,13 +36,12 @@ from studio.transformer import H3Transformer
 from studio.output_heads import H3OutputHeads
 from studio.scheduler import time_shift_sigma
 
-MODELS = Path(r"C:\Users\User\PycharmProjects\pythonProject\models")
-MODEL_PATH = MODELS / "diffusion_models" / "minimax_h3_fl2va_pruned-Q4_K.gguf"
-QWEN_PATH = MODELS / "text_encoders" / "Qwen3VL-4B-Instruct-Q4_K_M.gguf"
-CLIP_PATH = MODELS / "clip_projections" / "mmh3-4b-ClipProj-v3.1.safetensors"
+MODEL_PATH = DIFFUSION_MODEL_PATH
+QWEN_PATH = TEXT_ENCODER_PATH
+CLIP_PATH = CLIP_PROJECTION_PATH
 
 PROMPT = "A cinematic wide shot of a coastal city at sunrise, waves moving along the shore."
-FRAMES, FPS, HEIGHT, WIDTH = 121, 24, 288, 512
+FRAMES, FPS, HEIGHT, WIDTH = DEFAULT_FRAMES, DEFAULT_FPS, DEFAULT_HEIGHT, DEFAULT_WIDTH
 HIDDEN = 5376
 VIDEO_T = ((FRAMES - 5) // 17) * 5 + 2
 AUDIO_T = round(FRAMES / FPS * 40)
