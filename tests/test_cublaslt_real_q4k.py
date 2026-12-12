@@ -65,28 +65,56 @@ def main():
             raise TypeError(f"Missing/non-Q4_K tensor: {name}")
         blocks_per_row = in_features // 256
         raw = np.asarray(tensor.data).reshape(-1, 144)
-        row_count = min(ROW_TILE, out_features)
-        packed = raw[:row_count * blocks_per_row]
-        weight = _decode_q4k_cuda(packed, row_count, in_features)
-        x = torch.randn(TOKEN_COUNT, in_features, device="cuda", dtype=torch.float32)
 
-        try:
-            ref_time, reference = median_time(lambda: F.linear(x, weight))
-            new_time, candidate = median_time(lambda: cublaslt_fp32.linear(x, weight))
-            error = (reference - candidate).abs()
-            max_error = float(error.max().item())
-            mean_error = float(error.mean().item())
-            ratio = ref_time / new_time if new_time else 0.0
-            print(
-                f"CASE | {name} | linear={ref_time:.3f}s "
-                f"| cublaslt={new_time:.3f}s | speedup={ratio:.2f}x "
-                f"| max={max_error:.4g} mean={mean_error:.4g}",
-                flush=True,
-            )
-            del reference, candidate, error
-        finally:
-            del x, weight
-            torch.cuda.empty_cache()
+        # Sample the first, middle, and final production-sized row tiles.
+        # This checks that the speed/parity result is not peculiar to row 0.
+        last_start = ((out_features - 1) // ROW_TILE) * ROW_TILE
+        middle_start = ((out_features // 2) // ROW_TILE) * ROW_TILE
+        starts = sorted({0, middle_start, last_start})
+        tile_linear, tile_cublas = [], []
+        worst_max, mean_errors = 0.0, []
+
+        for row0 in starts:
+            row1 = min(row0 + ROW_TILE, out_features)
+            row_count = row1 - row0
+            b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
+            packed = raw[b0:b1]
+            weight = _decode_q4k_cuda(packed, row_count, in_features)
+            x = torch.randn(TOKEN_COUNT, in_features, device="cuda", dtype=torch.float32)
+
+            try:
+                ref_time, reference = median_time(lambda: F.linear(x, weight))
+                new_time, candidate = median_time(lambda: cublaslt_fp32.linear(x, weight))
+                error = (reference - candidate).abs()
+                max_error = float(error.max().item())
+                mean_error = float(error.mean().item())
+                tile_linear.append(ref_time)
+                tile_cublas.append(new_time)
+                worst_max = max(worst_max, max_error)
+                mean_errors.append(mean_error)
+                print(
+                    f"TILE | {name} | rows={row0}:{row1} "
+                    f"| linear={ref_time:.3f}s | cublaslt={new_time:.3f}s "
+                    f"| max={max_error:.4g} mean={mean_error:.4g}",
+                    flush=True,
+                )
+                del reference, candidate, error
+            finally:
+                del x, weight
+                torch.cuda.empty_cache()
+
+        linear_median = sorted(tile_linear)[len(tile_linear) // 2]
+        cublas_median = sorted(tile_cublas)[len(tile_cublas) // 2]
+        ratio = linear_median / cublas_median if cublas_median else 0.0
+        mean_error = sum(mean_errors) / len(mean_errors)
+        print(
+            f"CASE | {name} | tiles={len(starts)} "
+            f"| median_linear={linear_median:.3f}s "
+            f"| median_cublaslt={cublas_median:.3f}s "
+            f"| speedup={ratio:.2f}x | worst_max={worst_max:.4g} "
+            f"| mean={mean_error:.4g}",
+            flush=True,
+        )
 
     print("RESULT | real-checkpoint Q4_K projection comparison complete", flush=True)
 
