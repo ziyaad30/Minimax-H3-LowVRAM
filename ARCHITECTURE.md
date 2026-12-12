@@ -514,3 +514,10 @@ Resident host FP32 projections=1.436 GiB
 The 512-token real-weight block-0 execution completed in 1.6 seconds total. Peak CUDA allocation was 188.5 MiB, with the same 1.436 GiB active-block FP32 host projection cache. The test still uses deterministic synthetic packed inputs and proves only this isolated block path, not full-model generation.
 
 Next scaling target: 2048 mixed-modality tokens. This provides a stronger attention/activation scaling check while remaining a single-block test.
+
+
+### Next block-0 test — 2048-token mixed-modality sequence
+
+The temporary reference test is configured for 2048 packed tokens, with video/text/audio modality tags cycling and a 64-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache, and execution sequence.
+
+Run `tools/test_block0_reference.py` in PyCharm. Record total elapsed time, active-block decode time, peak CUDA allocation, host working set if available, and whether the output remains finite. Stop the run if system memory approaches exhaustion; do not change the sequence length or algorithm during the run.
