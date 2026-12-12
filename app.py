@@ -205,7 +205,7 @@ if __name__ == "__main__":
     print(f"[H3 STUDIO] http://{HOST}:{PORT}", flush=True)
     print("[H3 STUDIO] Flask · local FL2VA generation · MP4 includes stereo audio", flush=True)
     try:
-        webbrowser.open(f"http://{HOST}:{PORT}")
+        # webbrowser.open(f"http://{HOST}:{PORT}")  # STUPID CHATGPT 
         app.run(host=HOST, port=PORT, debug=False, threaded=True, use_reloader=False)
     except KeyboardInterrupt:
         print("\n[H3 STUDIO] Stopped.", flush=True)
