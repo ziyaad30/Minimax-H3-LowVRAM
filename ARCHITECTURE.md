@@ -379,7 +379,7 @@ The official implementation removes the need to infer block semantics from GGUF 
 9. Flatten heads and apply attention output projection.
 10. First gated residual: `x = residual + gate_msa[row] * attention_output`.
 11. `norm2 = RMSNorm(x)`, then apply `scale_mlp` and `shift_mlp`.
-12. SwiGLU FFN: one fused projection to 2 × 14336, split into two halves, apply `SiLU(gate) * up`, then project 14336 → 5376.
+12. SwiGLU FFN: one fused projection to 2 × 14336; split as `up, gate`, compute `up * SiLU(gate)`, then project 14336 → 5376 (MiniMax/HF Diffusers `SwiGLU.forward`).
 13. Second gated residual: `x = residual + gate_mlp[row] * ff_output`.
 
 The block's norm eps and QK norm eps are both 1e-5. Attention inner width is 56 × 128 = 7168, larger than the 5376 residual width. The official source's FFN uses SwiGLU and bias-free projection layers.
@@ -396,7 +396,7 @@ The block's norm eps and QK norm eps are both 1e-5. Attention inner width is 56 
 **Important checkpoint-format distinction**
 The official Diffusers class represents the original unpruned AdaLN/time-embedding parameterization. Our GGUF omits the four full `time_embedder.*` tensors and instead uses the already-audited shared rank-8 `adaln_t_table` plus per-block rank-8 projection matrices. The block's six modulation meanings and ordering are established by the official implementation, but the pruned table lookup/projection must use the independently verified conversion logic; do not load the GGUF rank-8 weights as if they were full Diffusers linear weights.
 
-An independent implementation was also located in `thu-ml/TurboDiffusion/turbodiffusion/h3/dit/model.py`; its block confirms fused QKV, per-head Q/K RMSNorm, RoPE, two gated residuals and SwiGLU (FC1 split into gate/up, FC2 after `silu(gate) * up`). Use it as a cross-check, not as a replacement for the official Diffusers reference.
+An independent implementation was also located in `thu-ml/TurboDiffusion/turbodiffusion/h3/dit/model.py`; use it only as a secondary cross-check. MiniMax/HF Diffusers is the authority for fused projection semantics and SwiGLU half ordering.
 
 **Next implementation gate**
 Create a small-sequence block-0 reference test using the exact official operation order, actual block-0 GGUF tensors and the rank-8 AdaLN path. Validate intermediate shapes, finite values and numerical parity of each projection/attention/FFN stage. Keep sequence length deliberately small for the GTX 1650, but exercise mixed modality tags and positions. This test must remain a temporary `tools/` script and must not be imported by Studio. Do not begin full 50-block inference until block-0 reference behavior passes.
@@ -1143,17 +1143,30 @@ Interpretation: later blocks have materially larger learned attention gates, so 
 Next diagnostic: rerun the integrated 50-block synthetic test with the new compact branch/gate RMS trace. It now reports, per completed block, input/after-attention/output RMS plus attention and FFN branch, gate, and gated-delta RMS. Large-but-finite values no longer produce repeated stage spam; non-finite values still fail immediately. This should identify whether growth is driven mainly by branch outputs, learned gates, or residual accumulation. The input remains synthetic, so this is still a diagnostic—not an inference correctness or generation test. Keep 512x288 / 121 frames.
 
 
-## 2026-12-12 — Correct FL2VA QKV projection layout
+## 2026-12-12 — Superseded QKV/SwiGLU interpretation corrected
 
-A review of the pinned VeOmni MiniMax-H3 FL2VA implementation exposed a correctness bug in the temporary integrated block test. The reference reshapes the QKV projection as `[sequence, heads, 3, head_dim]` and selects Q/K/V on axis 2. The test incorrectly split the final projection dimension into three contiguous `[all-Q | all-K | all-V]` sections. This scrambled head-wise QKV data and invalidated the previous integrated 50-block activation-growth results. The temporary test now uses the reference interleaved-head layout. Previous RMS-growth/failure measurements must not be used to judge model stability. Re-run the corrected test before drawing further conclusions. This correction is specifically verified against the FL2VA video/audio DiT attention implementation, not H3-Image.
+The previous development note claiming an interleaved per-head QKV layout was wrong. It came from relying on VeOmni rather than the MiniMax/Hugging Face-authored Diffusers implementation. The official MiniMax-H3 attention processor does `to_qkv(...).chunk(3, dim=-1)`, then unflattens each Q/K/V tensor into heads. The correct fused layout is contiguous `[all-Q | all-K | all-V]`, not `[head, Q/K/V, head_dim]`.
 
+The official Diffusers `SwiGLU.forward` also splits the fused FC1 output as `hidden_states, gate = chunk(2)` and returns `hidden_states * SiLU(gate)`. The previous local `SiLU(first_half) * second_half` ordering was reversed.
+
+Corrected both locations:
+- `studio/text_conditioning.py`: token-refiner QKV split and SwiGLU order.
+- `tools/test_real_embeddings_block0.py`: main DiT block QKV split and SwiGLU order.
+
+The prior real-text-conditioning and block-0 PASS output was produced with incorrect token-refiner QKV/SwiGLU semantics and incorrect main-block QKV/SwiGLU semantics. It must be treated as an invalid implementation-conformance result, not as evidence that these paths were correct. The script must be rerun once after this correction. Do not rerun the removed synthetic 50-block test.
+
+Authoritative source inspected: `huggingface/diffusers/src/diffusers/models/transformers/transformer_minimax_h3.py`:
+- `MiniMaxH3AttnProcessor.__call__`: contiguous fused QKV `chunk(3, dim=-1)`, then per-stream head unflatten.
+- `MiniMaxH3TransformerBlock.forward`: block operation order and gated residuals.
+- `FeedForward(..., activation_fn="swiglu")`; `diffusers/models/activations.py::SwiGLU.forward`: first half multiplied by SiLU of second half.
+The H3-specific Comfy implementation independently agrees with contiguous QKV splitting.
 
 ## 2026-12-12 — Single-block FL2VA reference-equation gate
 
 Added temporary PyCharm test `tools/test_fl2va_block_reference.py`. It is deliberately separate from the 50-block synthetic stack test. At the fixed 512x288 / 5,268-row workload it:
 - Loads actual block-0 FL2VA Q4_K projection tensors, BF16 norm vectors, and the pruned rank-8 AdaLN tensors.
 - Compares each tiled Q4_K projection against a canonical full-matrix Q4_K dequantization followed by one PyTorch linear operation, using the same input and output dtype.
-- Executes exactly one block in the released FL2VA order: RMSNorm, scale/shift, interleaved `[tokens, heads, QKV, head_dim]` projection layout, Q/K norm, partial RoPE, attention, output projection, gated residual, gated SiLU MLP, and gated residual.
+- Executes exactly one block in the MiniMax/HF Diffusers order: RMSNorm, scale/shift, contiguous Q/K/V split, per-head Q/K norm, partial RoPE, attention, output projection, gated residual, SwiGLU with first-half × SiLU(second-half), and gated residual.
 - Stops on projection mismatch or non-finite output and reports concise per-projection parity metrics.
 
 This is an implementation-conformance test for the local streaming projections and the reference block equations. Its hidden input is normalized synthetic data; it does NOT establish rank-8 AdaLN conversion parity against an unpruned checkpoint, real encoder/token-refiner/patch embedding correctness, or 50-block inference stability. Do not use it to claim those milestones. Run in PyCharm: `tools/test_fl2va_block_reference.py`.
@@ -1191,7 +1204,7 @@ Official tensor names are `condition_proj.{weight,bias}`, `token_refiner.blocks.
 Added `studio/text_conditioning.py`:
 - Accepts the standalone encoder's CPU FP32 `[1, tokens, 5120]` result.
 - Applies actual GGUF `condition_proj` (BF16 source weights/bias, logical `[5376,5120]`) in FP32 on CUDA. FP32 compute avoids relying on native BF16 support on the target GTX 1650 (sm75).
-- Implements both token-refiner blocks in the VeOmni reference order: RMSNorm → interleaved per-head Q/K/V projection → Q/K RMSNorm → non-causal SDPA → output projection → residual; then RMSNorm → SwiGLU FC1/FC2 → residual.
+- Implements both token-refiner blocks using MiniMax/HF Diffusers semantics: RMSNorm → contiguous fused QKV split → per-head Q/K RMSNorm → non-causal SDPA → output projection → residual; then RMSNorm → SwiGLU (first half × SiLU(second half)) → FC2 → residual.
 - Applies `token_refiner.final_norm`.
 - Reads BF16 norms and Q4_K projections directly from the GGUF. Q4_K matrices are dequantized in bounded 256-output-row CPU tiles, projected, and discarded; no full FP32 matrix or intermediate tensor file is written.
 - Attention query chunk is 128; refiner sequence is limited to 512 tokens, matching the proven encoder's maximum.
@@ -1250,3 +1263,8 @@ The video and audio latent *values* remain seeded synthetic tensors; only their 
 ## Performance objective — Krea 2 Turbo class
 
 The engineering objective is to make standalone MiniMax-H3 FL2VA perform as close as practical to the user's Krea 2 Turbo low-VRAM implementation on the same GTX 1650 4GB / 16GB RAM machine. Performance is a first-class acceptance criterion, not a later polish task. Every major implementation choice must be measured on this hardware for wall time, peak VRAM, system RAM, disk traffic and output parity. Prefer bounded-memory streaming, fused/compiled kernels only when measured faster, and aggressive model-stage unloading. Do not accept an implementation merely because a synthetic component test passes. Keep the initial 512x288, 121-frame (~5-second) target unchanged until a correct end-to-end path exists.
+
+
+## 2026-12-12 — Current block-0 validation status
+
+The user's latest `REAL-EMBEDDINGS BLOCK-0 PASS` was generated before the QKV and SwiGLU corrections above. Its measured timings and memory remain useful only as rough workload observations; its numerical output is not a valid reference-conformance result. Re-run `tools/test_real_embeddings_block0.py` after pulling the corrected token-refiner and DiT implementations. If it passes, it will validate real text conditioning and the corrected block-0 path with synthetic video/audio latent values. It still will not validate the VAE, 50-block denoising trajectory, final output heads or media generation.

@@ -101,11 +101,11 @@ def _q4_linear(x: torch.Tensor, raw: np.ndarray, out_features: int,
 
 def _attention(qkv: torch.Tensor, q_norm: torch.Tensor, k_norm: torch.Tensor,
                tokens: int, start: float) -> torch.Tensor:
-    # Released FL2VA reference uses interleaved [head, Q/K/V, head_dim].
-    qkv = qkv.reshape(tokens, HEADS, 3, HEAD_DIM)
-    q = _rms_norm(qkv[:, :, 0, :].float(), q_norm).to(torch.float16)
-    k = _rms_norm(qkv[:, :, 1, :].float(), k_norm).to(torch.float16)
-    v = qkv[:, :, 2, :].to(torch.float16)
+    # MiniMax/HF fused QKV is contiguous [all-Q | all-K | all-V].
+    q_raw, k_raw, v_raw = qkv.chunk(3, dim=-1)
+    q = _rms_norm(q_raw.reshape(tokens, HEADS, HEAD_DIM).float(), q_norm).to(torch.float16)
+    k = _rms_norm(k_raw.reshape(tokens, HEADS, HEAD_DIM).float(), k_norm).to(torch.float16)
+    v = v_raw.reshape(tokens, HEADS, HEAD_DIM).to(torch.float16)
     q, k, v = (t.transpose(0, 1).unsqueeze(0) for t in (q, k, v))
     out = torch.empty_like(q)
     for q0 in range(0, tokens, QUERY_TILE):
@@ -195,8 +195,9 @@ def refine_text_embeddings(
         residual = x
         normalized = _rms_norm(x, norm2)
         fc1 = _q4_linear(normalized, fc1_raw, 2*FFN, HIDDEN, f"refiner{block}.fc1", start)
-        gate, up = fc1.chunk(2, dim=-1)
-        mlp_hidden = (F.silu(gate.float()) * up.float()).to(torch.float16)
+        # Diffusers SwiGLU returns first_half * SiLU(second_half).
+        up, gate = fc1.chunk(2, dim=-1)
+        mlp_hidden = (up.float() * F.silu(gate.float())).to(torch.float16)
         ff_out = _q4_linear(mlp_hidden, fc2_raw, HIDDEN, FFN, f"refiner{block}.fc2", start)
         x = residual + ff_out.float()
         del residual, normalized, fc1, gate, up, mlp_hidden, ff_out

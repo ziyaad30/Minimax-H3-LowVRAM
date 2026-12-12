@@ -246,10 +246,11 @@ def main() -> None:
     attn_input = normalized * (1.0 + scale_a) + shift_a
     qkv = project_stream(attn_input, raw_weights["attn.qkv_proj.weight"], 3 * INNER, HIDDEN, "QKV", start)
     del normalized, attn_input
-    qkv = qkv.reshape(seq, HEADS, 3, HEAD_DIM)
-    q = rms_norm(qkv[:, :, 0, :].float(), q_norm).half()
-    k = rms_norm(qkv[:, :, 1, :].float(), k_norm).half()
-    v = qkv[:, :, 2, :].half()
+    # MiniMax/HF fused QKV is contiguous [all-Q | all-K | all-V].
+    q_raw, k_raw, v_raw = qkv.chunk(3, dim=-1)
+    q = rms_norm(q_raw.reshape(seq, HEADS, HEAD_DIM).float(), q_norm).half()
+    k = rms_norm(k_raw.reshape(seq, HEADS, HEAD_DIM).float(), k_norm).half()
+    v = v_raw.reshape(seq, HEADS, HEAD_DIM).half()
     del qkv
     q = apply_partial_rope(q, rope_cos, rope_sin)
     k = apply_partial_rope(k, rope_cos, rope_sin)
@@ -277,8 +278,9 @@ def main() -> None:
     del normalized
     fc1 = project_stream(mlp_input, raw_weights["mlp.fc1.weight"], 2 * FFN, HIDDEN, "MLP-FC1", start)
     del mlp_input
-    gate, up = fc1.chunk(2, dim=-1)
-    mlp_hidden = (F.silu(gate.float()) * up.float()).half()
+    # Diffusers SwiGLU returns first_half * SiLU(second_half).
+    up, gate = fc1.chunk(2, dim=-1)
+    mlp_hidden = (up.float() * F.silu(gate.float())).half()
     del fc1, gate, up
     ff_out = project_stream(mlp_hidden, raw_weights["mlp.fc2.weight"], HIDDEN, FFN, "MLP-FC2", start)
     del mlp_hidden
