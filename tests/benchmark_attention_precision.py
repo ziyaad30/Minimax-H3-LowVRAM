@@ -40,7 +40,7 @@ def attention_pass(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
     )
     attended = torch.empty_like(q)
     sequence = q.shape[2]
-    for q0 in range(0, sequence, query_tile):
+    for chunk_index, q0 in enumerate(range(0, sequence, query_tile), 1):
         q1 = min(q0 + query_tile, sequence)
         attended[:, :, q0:q1] = F.scaled_dot_product_attention(
             q[:, :, q0:q1], k, v,
@@ -48,6 +48,8 @@ def attention_pass(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
             is_causal=False,
             scale=HEAD_DIM ** -0.5,
         )
+        if chunk_index % 8 == 0:
+            torch.cuda.synchronize()
     result = attended.squeeze(0).transpose(0, 1).reshape(sequence, -1)
     return result.float() if use_fp16 else result
 
@@ -98,6 +100,11 @@ def main():
     audio_rows = 2 * audio_t
     sequence = args.text_tokens + audio_rows + video_rows
 
+    print(
+        "NOTE | synthetic QKV; text_tokens sets sequence length only, "
+        "not prompt-content fidelity",
+        flush=True,
+    )
     print(
         f"CONFIG | device={device_name} | resolution={WIDTH}x{HEIGHT} "
         f"| frames={actual_frames} | latent_t={plan.latent_t} "
