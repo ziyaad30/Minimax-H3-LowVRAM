@@ -787,3 +787,17 @@ The diagnostic now declares explicit 64-bit-safe Windows API argument and return
 - This process's private committed memory.
 
 Retest the same eight blocks at 4096 tokens. Compare the three values from startup, each block's PASS/release lines, and final cleanup. Do not increase the block count until the process metrics are available and the source of the system-RAM rise is understood.
+
+
+## Eight-block process-memory diagnosis and four-block trim cadence
+
+The corrected Windows metrics are now available from the eight-block, 4096-token tile-on-demand run:
+
+- System RAM: 11.6 -> 13.4 GiB.
+- Python process working set: 0.68 -> 2.55 GiB, increasing by about 0.2 GiB per block.
+- Python private committed memory: remained at 3.86 GiB for every block.
+- CUDA peak: 1498 MB.
+
+The stable private-memory figure, alongside the steadily increasing working set, strongly indicates that the rise is resident mapped GGUF file pages rather than accumulating private Python allocations. This is consistent with sequentially touching new regions of the memory-mapped checkpoint. It is not yet proven which Windows cache/mapping mechanism retains the pages.
+
+Apply the user's Krea 2 memory-management cadence: perform explicit GC and Windows working-set trim every four completed blocks, not after every block. The test now logs a trim result and its error code at each four-block boundary. Keep block count and sequence length unchanged for this diagnostic. Compare working-set/system-RAM values immediately before and after each trim. The cadence is a configurable engineering policy, not a fixed production-engine assumption.
