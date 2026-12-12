@@ -11,7 +11,7 @@ This repository is a clean-room inference implementation for MiniMax-H3 FL2VA, d
 - Preserve joint video/audio denoising and output synchronization.
 - No arbitrary hardcoded step limits; reject zero/invalid steps only.
 - No intermediate latent/debug writes to disk.
-- Keep `main` as the clean baseline. Development happens on `dev/fl2va-from-scratch`.
+- Develop directly on `main`; do not create development branches unless explicitly requested.
 - No unrequested CI/workflows or unrelated repository infrastructure.
 
 ## Verified official FL2VA configuration
@@ -67,6 +67,23 @@ Video VAE metadata:
 - Minimum tile overlap: 64.
 
 These values are architectural references, not permission to hardcode runtime limits. Validate all runtime details against the exact checkpoint and official implementation.
+
+## First Q4_K GGUF audit — observed facts
+
+Audit target: `minimax_h3_fl2va_pruned-Q4_K.gguf`.
+
+- File size: 11,420,663,904 bytes (approximately 11.42 GB decimal).
+- Tensor count: 532.
+- Detected transformer blocks: 50, numbered 0–49.
+- Quantization counts: 208 Q4_K, 212 BF16, 102 F16, and 10 F32 tensors.
+- The inspected GGUF exposes only three metadata keys: `GGUF.kv_count`, `GGUF.tensor_count`, and `GGUF.version`. The original architecture/configuration must therefore be sourced independently and reconciled by tensor structure.
+- Block 0 contains fused `attn.qkv_proj.weight` with GGUF dimensions [5376, 21504]. The output width 21,504 equals 3 × 7,168, consistent with fused Q/K/V over 56 heads × 128 dimensions. Confirm the reader's dimension-order convention before translating every GGUF shape into PyTorch matrix orientation.
+- Block 0 `attn.out_proj.weight` is Q4_K with GGUF dimensions [7168, 5376].
+- Block 0 FFN weights are Q4_K: `mlp.fc1.weight` [5376, 28672] and `mlp.fc2.weight` [14336, 5376] in GGUF dimension order.
+- Block 0 AdaLN projection weight/bias are F16, with dimensions [8, 96768] and [96768].
+- The audio patch projection is present: weight [32, 5376] and bias [5376] in GGUF dimension order.
+
+These are observations from the first compact audit, not yet a complete official-to-GGUF mapping. The selected-tensor listing was truncated at 80 entries; do not infer absent tensors from that partial listing. The reported 532 GGUF tensors versus 535 official safetensors index keys is a count difference only, not proof that exactly three parameters were removed: naming, packing, and conversion must be reconciled first.
 
 ## Engineering approach
 
