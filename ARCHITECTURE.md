@@ -857,3 +857,34 @@ Observed:
 - This validates the full 50-block sequential execution and memory-trim lifecycle for the synthetic test path. It does not validate end-to-end FL2VA generation, conditioning, token-refiner, VAE, or model output quality.
 
 Next controlled capacity test: retain all 50 blocks and four-block trimming, raise sequence length from 4096 to 5120. Keep a hard stop at 14 GiB system RAM or 3.5 GiB CUDA allocation/peak. This is still a synthetic-input capacity test.
+
+
+## Five-second widescreen workload target
+
+The project target is a usable five-second video with a proper widescreen composition, not an arbitrary synthetic token length. H3 operates at 24 FPS and its video VAE accepts frame counts of the form 17n + 5. The nearest legal frame count at or above five seconds is 124 frames (17 × 7 + 5), or approximately 5.167 seconds.
+
+Initial exact-16:9 engineering target: 512 × 288 pixels, 124 frames.
+
+Shape calculation:
+- Video VAE spatial compression: 16×; transformer patch size: 1 × 2 × 2.
+- Video latent grid: 32 × 18 spatially, with 37 temporal latent frames for 124 input frames.
+- Transformer video grid per latent frame: 16 × 9 = 144 tokens.
+- Video tokens: 37 × 144 = 5,328.
+- Audio latent rate: 40 steps/second per channel. At 124/24 seconds, this is approximately 207 steps per channel; stereo contributes approximately 414 audio tokens.
+- Joint video/audio transformer sequence: approximately 5,742 tokens, before any implementation-specific padding/packing.
+
+The FL2VA transformer jointly flattens video and audio latents into one sequence; text conditioning is provided separately as conditioning states. Therefore the 5,742 estimate is the relevant first-order self-attention sequence target, not video tokens alone. Sources: H3 VAE and frame-layout documentation; AMD's H3 architecture overview.
+
+The 512 × 288 target is an initial feasibility point, not a claim that it is final production quality. Higher exact-16:9 multiples of 32 (for example 1024 × 576) increase the video token count by 4× to 21,312, before audio, and are likely beyond the GTX 1650's dense-attention memory budget. We must measure the lower target first and keep resolution/quality tradeoffs explicit.
+
+## 6,144-token full-stream capacity test
+
+The previous 5,120-token, 50-block synthetic stream passed:
+- All 50 blocks completed.
+- Runtime: 209.7 seconds.
+- Peak CUDA: 1,872 MB.
+- Final system RAM: 11.7/15.9 GiB.
+- Private committed memory remained 4.42 GiB.
+- Four-block working-set trims succeeded throughout.
+
+Next test is set to 6,144 tokens, preserving all 50 blocks, tile-on-demand Q4_K projection, and four-block trimming. This gives headroom over the estimated 5,742-token 512 × 288 / 124-frame joint video-audio workload. It remains a synthetic hidden-state capacity test; it does not yet include the real modality packing, text-conditioning path, token-refiner, VAE, or denoising loop.
