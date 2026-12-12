@@ -11,6 +11,10 @@ from typing import Callable
 
 import torch
 
+from management.settings import (
+    DEFAULT_STEPS, DEFAULT_SAMPLER, VIDEO_FLOW_SHIFT, AUDIO_FLOW_SHIFT,
+    validate_steps, validate_sampler,
+)
 from .scheduler import build_schedule, joint_sampler_step
 
 
@@ -36,8 +40,8 @@ class JointFlowSampler:
     def __init__(
         self,
         *,
-        video_shift: float = 12.0,
-        audio_shift: float = 3.0,
+        video_shift: float = VIDEO_FLOW_SHIFT,
+        audio_shift: float = AUDIO_FLOW_SHIFT,
         audio_scale: float | None = None,
     ) -> None:
         if video_shift <= 0 or audio_shift <= 0:
@@ -58,8 +62,8 @@ class JointFlowSampler:
         audio_latent: torch.Tensor,
         model_forward: ModelForward,
         *,
-        steps: int = 8,
-        sampler: str = "res_multistep",
+        steps: int = DEFAULT_STEPS,
+        sampler: str = DEFAULT_SAMPLER,
         progress_callback: Callable[[dict], object] | None = None,
     ) -> JointSamplerResult:
         """Denoise both modalities; model_forward is called exactly once per step.
@@ -70,18 +74,15 @@ class JointFlowSampler:
         shapes. The callback may report progress independently for all 50
         transformer blocks.
         """
-        name = str(sampler).lower()
-        if name not in self.SUPPORTED:
-            raise ValueError(f"sampler must be one of {self.SUPPORTED}")
-        if isinstance(steps, bool) or int(steps) != steps or not 1 <= int(steps) <= 20:
-            raise ValueError("steps must be an integer from 1 through 20")
+        name = validate_sampler(sampler)
+        steps = validate_steps(steps)
         if not callable(model_forward):
             raise TypeError("model_forward must be callable")
         if video_latent.numel() == 0 or audio_latent.numel() == 0:
             raise ValueError("Video/audio latents must not be empty")
 
         video_sigmas, audio_sigmas = build_schedule(
-            name, int(steps), self.video_shift, self.audio_shift
+            name, steps, self.video_shift, self.audio_shift
         )
         old_video_denoised = None
         old_audio_denoised = None
@@ -95,7 +96,7 @@ class JointFlowSampler:
                     "stage": "denoising",
                     "sampler": name,
                     "step": index + 1,
-                    "steps": int(steps),
+                    "steps": steps,
                     "sigma_video": sigma_video,
                     "sigma_audio": sigma_audio,
                 })
@@ -104,7 +105,7 @@ class JointFlowSampler:
 
             video_prediction, audio_prediction = model_forward(
                 video_latent, audio_latent, sigma_video, sigma_audio,
-                index, int(steps),
+                index, steps,
             )
             if video_prediction.shape != video_latent.shape:
                 raise ValueError(
@@ -155,7 +156,7 @@ class JointFlowSampler:
             video=video_latent,
             audio=audio_latent,
             sampler=name,
-            steps=int(steps),
+            steps=steps,
         )
 
 
