@@ -38,8 +38,12 @@ def host_memory_snapshot() -> dict[str, Any]:
             "available": True,
             "process_rss_bytes": int(process.memory_info().rss),
             "system_available_bytes": int(vm.available),
+            "system_total_bytes": int(vm.total),
+            "system_used_bytes": int(vm.total - vm.available),
             "process_rss_mib": round(process.memory_info().rss / mib, 2),
             "system_available_mib": round(vm.available / mib, 2),
+            "system_total_mib": round(vm.total / mib, 2),
+            "system_used_mib": round((vm.total - vm.available) / mib, 2),
         }
     except Exception as exc:
         return {"available": False, "error": f"{type(exc).__name__}: {exc}"}
