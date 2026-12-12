@@ -26,7 +26,6 @@ from gguf.quants import Q4_K
 
 from management.settings import (
     TRANSFORMER_ROW_TILE, ATTENTION_QUERY_TILE, TRANSFORMER_CLEANUP_INTERVAL,
-    TRANSFORMER_CUBLASLT_PROJECTIONS,
 )
 
 HIDDEN = 5376
@@ -251,14 +250,10 @@ def _project_q4k(
 
     output = torch.empty((x.shape[0], out_features), device="cuda", dtype=torch.float32)
     activation = x.float()
-    cublaslt_linear = None
-    if TRANSFORMER_CUBLASLT_PROJECTIONS:
-        from studio.kernels.cublaslt_fp32 import linear as cublaslt_linear
     for row0 in range(0, out_features, row_tile):
         row1 = min(row0 + row_tile, out_features)
         b0, b1 = row0 * blocks_per_row, row1 * blocks_per_row
         weight = _decode_q4k_cuda(raw[b0:b1], row1 - row0, in_features)
-        projected = cublaslt_linear(activation, weight) if cublaslt_linear else F.linear(activation, weight)
         output[:, row0:row1].copy_(projected)
         del projected
         del weight
