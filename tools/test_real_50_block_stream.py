@@ -9,6 +9,8 @@ come from the real FL2VA GGUF. This validates the complete 50-block transformer 
 from __future__ import annotations
 
 import gc
+import ctypes
+import os
 import math
 import time
 from pathlib import Path
@@ -56,6 +58,41 @@ PROJECTIONS = {
 
 def log(start: float, message: str) -> None:
     print(f"[{time.perf_counter()-start:6.1f}s] {message}", flush=True)
+
+
+def trim_host_memory() -> str:
+    """Ask Windows to trim this process working set; never writes model/debug files."""
+    gc.collect()
+    if os.name == "nt":
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            process = kernel32.GetCurrentProcess()
+            ok = psapi.EmptyWorkingSet(process)
+            return "working-set-trimmed" if ok else f"trim-unavailable:{ctypes.get_last_error()}"
+        except Exception as exc:
+            return f"trim-unavailable:{type(exc).__name__}"
+    try:
+        import ctypes.util
+        libc_name = ctypes.util.find_library("c")
+        if libc_name:
+            libc = ctypes.CDLL(libc_name)
+            if hasattr(libc, "malloc_trim"):
+                libc.malloc_trim(0)
+                return "malloc-trimmed"
+    except Exception:
+        pass
+    return "trim-unavailable"
+
+
+def check_finite(label: str, tensor: torch.Tensor, block_index: int) -> None:
+    if not torch.isfinite(tensor).all().item():
+        finite = tensor[torch.isfinite(tensor)]
+        if finite.numel():
+            detail = f"finite_rms={finite.float().square().mean().sqrt().item():.5g} finite_max={finite.float().abs().max().item():.5g}"
+        else:
+            detail = "no-finite-values"
+        raise FloatingPointError(f"Block-{block_index} first non-finite stage: {label} | shape={tuple(tensor.shape)} | {detail}")
 
 
 def read_float_tensor(tensor, shape: tuple[int, ...], name: str) -> torch.Tensor:
@@ -264,6 +301,7 @@ def main() -> None:
         normalized = rms_norm(x, norm1)
         attn_input = normalized * (1.0 + scale_a) + shift_a
         qkv = project_stream(attn_input, raw_weights["attn.qkv_proj.weight"], 3 * INNER, HIDDEN, "QKV", start)
+        check_finite("QKV projection", qkv, block_index)
         del normalized, attn_input
         # MiniMax/HF fused QKV is contiguous [all-Q | all-K | all-V].
         q_raw, k_raw, v_raw = qkv.chunk(3, dim=-1)
@@ -286,36 +324,43 @@ def main() -> None:
                 torch.cuda.synchronize()
                 log(start, f"Attention chunk={i}/{chunks} CUDA={torch.cuda.memory_allocated()/2**20:.0f}MiB")
         attended = attended.squeeze(0).transpose(0, 1).reshape(seq, INNER)
+        check_finite("attention", attended, block_index)
         del q, k, v, q_raw, k_raw, v_raw
         attn_out = project_stream(attended, raw_weights["attn.out_proj.weight"], HIDDEN, INNER, "attention output", start)
         del attended
+        check_finite("attention output projection", attn_out, block_index)
         x = x + gate_a * attn_out.float()
+        check_finite("attention residual", x, block_index)
         del attn_out
 
         normalized = rms_norm(x, norm2)
         mlp_input = normalized * (1.0 + scale_m) + shift_m
         del normalized
         fc1 = project_stream(mlp_input, raw_weights["mlp.fc1.weight"], 2 * FFN, HIDDEN, "MLP-FC1", start)
+        check_finite("MLP-FC1", fc1, block_index)
         del mlp_input
         # Diffusers SwiGLU returns first_half * SiLU(second_half).
         up, gate = fc1.chunk(2, dim=-1)
         mlp_hidden = (up.float() * F.silu(gate.float())).half()
         del fc1, gate, up
         ff_out = project_stream(mlp_hidden, raw_weights["mlp.fc2.weight"], HIDDEN, FFN, "MLP-FC2", start)
+        check_finite("MLP-FC2", ff_out, block_index)
         del mlp_hidden
         x = x + gate_m * ff_out.float()
         del ff_out
         torch.cuda.synchronize()
-        if not torch.isfinite(x).all().item():
-            raise FloatingPointError(f"Block-{block_index} output contains NaN or Inf")
+        check_finite("block output", x, block_index)
         peak = torch.cuda.max_memory_allocated() / 2**20
         rms = x.float().square().mean().sqrt().item()
         block_elapsed = time.perf_counter() - block_start
         log(start, f"BLOCK {block_index + 1:02d}/50 PASS | block={block_elapsed:.1f}s total={time.perf_counter()-start:.1f}s rms={rms:.4g} CUDA={torch.cuda.memory_allocated()/2**20:.0f}MiB peak={peak:.0f}MiB")
         del raw_weights, norm1, norm2, q_norm, k_norm
         del shift_a, scale_a, gate_a, shift_m, scale_m, gate_m
-        gc.collect()
-        torch.cuda.empty_cache()
+        if (block_index + 1) % 4 == 0:
+            gc.collect()
+            torch.cuda.empty_cache()
+            trim_result = trim_host_memory()
+            log(start, f"MEMORY TRIM after block {block_index + 1}/50 | {trim_result} | CUDA={torch.cuda.memory_allocated()/2**20:.0f}MiB")
 
     peak = torch.cuda.max_memory_allocated() / 2**20
     final_rms = x.float().square().mean().sqrt().item()
@@ -325,9 +370,7 @@ def main() -> None:
     del x, tensors, reader, rope_cos, rope_sin
     gc.collect()
     torch.cuda.empty_cache()
-
-    gc.collect()
-    torch.cuda.empty_cache()
+    trim_host_memory()
 
 
 if __name__ == "__main__":
