@@ -41,6 +41,13 @@ These notes are persistent project constraints. Read them before changing, refac
 - The video player owns its playback and fullscreen controls. Do not add duplicate fit/fullscreen buttons around the preview.
 - Generated audio is joined/muxed with the video output. Do not add a separate audio player or standalone audio playback panel; label the video output as including audio.
 
+## Aspect ratio and duration controls
+
+- The creation UI must offer a visible 9:16 portrait preset (288x512 at the current 32-pixel-aligned preview dimensions), suitable for vertical short-form video.
+- The preview stage must follow the selected width/height aspect ratio rather than remaining fixed at 16:9.
+- Duration must be user-editable, not restricted to a small fixed list. The UI accepts whole-second requests from 1 through 20 seconds at the current 24 FPS default, including 1, 2, 3, and 4 seconds.
+- Show requested duration and requested frame count clearly. The production engine must pass the request through the VAE temporal planner and report the actual supported decoded frame count; do not assume requested frames always equal decoded frames.
+
 ## Generation requirements
 
 - The FL2VA pipeline must support both Euler and RES Multistep schedulers.
