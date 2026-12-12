@@ -83,8 +83,8 @@ TRANSFORMER_ROW_TILE = 512
 ATTENTION_QUERY_TILE = 128
 TRANSFORMER_CLEANUP_INTERVAL = 4
 OUTPUT_HEAD_ROW_TILE = 8
-# Bounded host-side AdaLN output cache; 320 MiB retains eight two-timestep plans.
-ADALN_CACHE_MAX_MIB = max(0, int(os.getenv("H3_ADALN_CACHE_MIB", "320")))
+# Bounded host-side AdaLN output cache; 384 MiB retains all 20 default-width plans.
+ADALN_CACHE_MAX_MIB = max(0, int(os.getenv("H3_ADALN_CACHE_MIB", "384")))
 
 
 def validate_steps(steps: int) -> int:
