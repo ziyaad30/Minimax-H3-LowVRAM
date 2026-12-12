@@ -1194,3 +1194,19 @@ The next conditioning stages are not claimed implemented yet. The authoritative 
 3. `token_refiner.final_norm`.
 
 Official tensor names are `condition_proj.{weight,bias}`, `token_refiner.blocks.{0,1}.*`, and `token_refiner.final_norm.weight`. Before implementing their GGUF readers/kernels, inspect the actual local GGUF tensor types, dimension order, and quantization for these exact names; do not infer them from the official safetensors index. Reference implementation: VeOmni commit `1f557cba23191bba15b28728f3e201e96083b3fa`, `minimax_h3_dit.py`.
+
+
+## 2026-12-12 — FL2VA text-conditioning bridge implemented
+
+Added `studio/text_conditioning.py`:
+- Accepts the standalone encoder's CPU FP32 `[1, tokens, 5120]` result.
+- Applies actual GGUF `condition_proj` (BF16 source weights/bias, logical `[5376,5120]`) in FP32 on CUDA. FP32 compute avoids relying on native BF16 support on the target GTX 1650 (sm75).
+- Implements both token-refiner blocks in the VeOmni reference order: RMSNorm → interleaved per-head Q/K/V projection → Q/K RMSNorm → non-causal SDPA → output projection → residual; then RMSNorm → SwiGLU FC1/FC2 → residual.
+- Applies `token_refiner.final_norm`.
+- Reads BF16 norms and Q4_K projections directly from the GGUF. Q4_K matrices are dequantized in bounded 256-output-row CPU tiles, projected, and discarded; no full FP32 matrix or intermediate tensor file is written.
+- Attention query chunk is 128; refiner sequence is limited to 512 tokens, matching the proven encoder's maximum.
+- Returns CPU FP32 `[1, tokens, 5376]`.
+
+Added `tools/test_full_text_conditioning.py`: runs the proven Qwen3-VL/ClipProj encoder with unload-after-encode, then the actual GGUF conditioning bridge. This validates real prompt conditioning through both refiners when run locally, but does not yet compare outputs against an unquantized official checkpoint or prove full 50-block generation.
+
+Important target-specific precision choice: GTX 1650 is compute capability 7.5; the BF16 checkpoint values are expanded to FP32 for `condition_proj` and norms, while Q4_K projection outputs use FP16 for the supported CUDA execution path. Refiner residual activations are accumulated in FP32. Numerical comparison against the official BF16 reference remains a future validation task.
