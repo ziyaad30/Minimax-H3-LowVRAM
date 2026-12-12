@@ -129,3 +129,11 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - Removed the ETA field; H3 Studio does not have a reliable generation-time estimate yet and must not display a misleading placeholder.
 - Initialize the active generation step at 1 of N immediately when generation starts. The UI also guards against rendering step zero as a dash while the first progress callback is pending.
 - Keep the 9:16 portrait preset as a prominent full-width `9:16 VERTICAL · SHORTS / REELS` button selecting 288×512; preserve landscape and square presets.
+
+
+## 2026-12-12 — Block-level denoising ETA
+
+- Denoising progress is measured across the full transformer workload: `steps × 50 blocks`.
+- Every completed transformer block reports its denoising step, global completed-block count, and total-block count. The UI updates block progress and the denoising ETA on each block callback, without waiting for a full denoising step.
+- ETA uses the average transformer-forward time per completed block, accumulated across completed steps, multiplied by the remaining block count. It is explicitly a denoising ETA; later VAE decode, video encoding, audio decode, and mux time are not included.
+- Overall denoising percentage advances across all steps rather than resetting to the same 50-block percentage on each step. The existing four-block memory trim cadence and trim reporting remain intact.
