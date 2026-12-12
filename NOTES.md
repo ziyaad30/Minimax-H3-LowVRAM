@@ -184,3 +184,14 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - It validates low-rank arithmetic against a small dense reference, then applies block 1's adapter factors to actual Q4_K projection outputs. It does not load the full LoRA state-dict or write intermediate files.
 - This is a compatibility/projection test only. It does not establish FL2V conditioning support, full 50-block Turbo denoising, four-step quality, or production integration. Do not add the adapter to production until those are separately established.
 - Run from the project root with `python tools/test_turbo_lora.py`. Optional `--lora` and `--model` arguments override the configured checkpoint paths.
+
+
+## 2026-12-12 — Optional FL2V Turbo LoRA in H3 Studio
+
+- H3 Studio exposes an opt-in Turbo LoRA checkbox and strength control (0–2, default 1.0). The default remains disabled; standard generation is unchanged when unchecked.
+- The configured adapter is `models/loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors`; override with `H3_TURBO_LORA`.
+- `studio/turbo_lora.py` validates the complete 624-tensor ComfyUI inventory, including per-pair ranks and alpha. It streams only one of the 50 DiT blocks' factors to CUDA at a time and injects low-rank deltas into the existing Q4_K QKV, attention output, MLP FC1 and FC2 projection outputs.
+- Preserve the checkpoint's native ComfyUI FC1 [gate; value] order. QKV B is split into its three 7168-row Q/K/V sections; each target uses its own alpha/rank scale.
+- The checkpoint contains two token-refiner adapter blocks, but the current standalone `H3ModelForward` does not implement token-refiner execution. Those tensors are validated but not applied. Do not claim full 208-pair application.
+- The adapter is trained as a four-step FL2V Turbo LoRA. The UI leaves step count user-configurable; quality outside its trained four-step setup is not established.
+- This integration has not yet been run on the target GTX 1650. Validate Flask startup, the unmodified standard-generation path, and then one four-step Turbo generation locally before treating it as production-verified. Do not change the base GGUF or the existing four-block host-memory trim cadence.
