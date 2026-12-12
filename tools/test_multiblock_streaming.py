@@ -22,7 +22,7 @@ MODEL_PATH = Path(
     r"C:\Users\User\PycharmProjects\pythonProject\models\diffusion_models"
     r"\minimax_h3_fl2va_pruned-Q4_K.gguf"
 )
-BLOCK_IDS = tuple(range(16))
+BLOCK_IDS = tuple(range(32))
 SEQUENCE_LENGTH = 4096
 ROW_CHUNK = 512
 DECODE_WORKERS = 1
