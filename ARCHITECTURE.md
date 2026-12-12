@@ -263,6 +263,23 @@ User ran `tools/test_parallel_fp32_projection_parity.py` on the four real block-
 
 This validates the streamed FP32 CUDA linear results against NumPy FP32 matrix multiplication for the tested block-0 matrices. It does not validate the complete DiT block or the full model.
 
+### Whole-checkpoint decode benchmark — memory-safety correction
+
+The first all-Q4_K benchmark was stopped by the user when Windows system memory reached approximately 15/15.9 GB. It did not complete, so there are no valid whole-checkpoint throughput results.
+
+The initial design retained a list of NumPy views for every Q4_K tensor and used `Executor.map`, which can eagerly submit the complete tile iterator. Although decoded FP32 outputs were short-lived, this did not provide a sufficiently strict bound on queued work and retained tensor views. Do not rerun that version.
+
+The replacement `tools/bench_all_q4_k_parallel.py` is deliberately memory-bounded:
+- Processes one Q4_K tensor at a time instead of retaining a list of every tensor's raw view.
+- Uses an explicit bounded-future queue with at most 2 × worker-count tile jobs in flight; it does not use eager `Executor.map`.
+- Validates one tile at a time against gguf-py.
+- Runs garbage collection and, on Windows, requests process working-set trimming after every 8 tensors and between worker sweeps.
+- Never materializes or retains a full FP32 matrix.
+
+This is the H3 adaptation of the Krea 2 periodic block-trimming lesson. The trim interval is a benchmark safety setting, not a final engine policy. For the eventual inference engine, memory trimming should occur at deliberate block boundaries every configurable N blocks, releasing references to temporary host buffers and GPU allocations without disrupting live tensors. Measure RAM before/after trimming; do not blindly clear caches every block.
+
+
+
 ### Next scale-up measurement
 
 The next benchmark expands beyond block 0: `tools/bench_all_q4_k_parallel.py` will enumerate every 2D Q4_K tensor in the GGUF, decode bounded row tiles with 1/2/4/8 workers, and report tensor count, quantized bytes, decoded values, elapsed time, and checksum. It is a decode-throughput and memory-boundedness measurement only; it does not claim transformer-block parity. This will establish the real whole-checkpoint Q4_K decode cost before designing the 50-block execution/cache schedule.
