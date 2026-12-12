@@ -211,7 +211,6 @@ def main() -> None:
         raise AssertionError(f"Invalid joint embeddings: {tuple(hidden.shape)}")
     log(start, f"Joint embeddings ready | text={text_len} audio=404 video=4608 seq={seq}")
 
-    log(start, "4/4 Running consecutive reference-order transformer blocks 0 and 1 with real weights/AdaLN/RoPE")
     reader = GGUFReader(str(MODEL_PATH), mode="r")
     tensors = {t.name: t for t in reader.tensors}
     x = hidden[0]
@@ -297,6 +296,10 @@ def main() -> None:
         peak = torch.cuda.max_memory_allocated() / 2**20
         rms = x.float().square().mean().sqrt().item()
         log(start, f"BLOCK-{block_index} PASS | output={tuple(x.shape)} rms={rms:.5g} peak_cuda={peak:.0f}MiB")
+        del raw_weights, norm1, norm2, q_norm, k_norm
+        del shift_a, scale_a, gate_a, shift_m, scale_m, gate_m
+        gc.collect()
+        torch.cuda.empty_cache()
 
     peak = torch.cuda.max_memory_allocated() / 2**20
     final_rms = x.float().square().mean().sqrt().item()
