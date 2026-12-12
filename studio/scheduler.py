@@ -26,8 +26,8 @@ def build_res_multistep_sigmas(
     audio_shift: float = 3.0,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Build the reference 1000-entry shifted sigma grid for both modalities."""
-    if isinstance(steps, bool) or int(steps) != steps or int(steps) < 1:
-        raise ValueError("steps must be a positive integer")
+    if isinstance(steps, bool) or int(steps) != steps or not 1 <= int(steps) <= 20:
+        raise ValueError("steps must be an integer from 1 through 20")
     if not math.isfinite(float(video_shift)) or not math.isfinite(float(audio_shift)):
         raise ValueError("Sigma shifts must be finite")
     if video_shift <= 0.0 or audio_shift <= 0.0:
