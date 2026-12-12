@@ -52,8 +52,8 @@ def main() -> None:
     for name in REQUIRED:
         tensor = tensors[name]
         print(
-            f"TENSOR {name} | type={tensor.tensor_type.name} "
-            f"dims={tuple(int(x) for x in tensor.shape)}",
+            f"TENSOR {name} | type={str(tensor.tensor_type)} "
+            f"dims={tuple(int(x) for x in tensor.dims)}",
             flush=True,
         )
     del tensors, reader
