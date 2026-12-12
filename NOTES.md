@@ -156,3 +156,15 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 
 - The HTML/JavaScript page spans multiple physical source lines. It must use a triple-quoted Python string, not a single-line double-quoted string.
 - Keep CSS/HTML attribute quotes valid without relying on a fragile single-line escape sequence. Run `python -m py_compile app.py` before pushing UI changes.
+
+
+## 2026-12-12 — Flask Studio web application
+
+- H3 Studio uses Flask, following the established Krea 2 application structure: `app.py`, `templates/index.html`, and `static/style.css` / `static/app.js`.
+- Do not replace Flask with `http.server`, `BaseHTTPRequestHandler`, or a custom HTTP server.
+- Keep generation orchestration in the existing `GenerationManager` and FL2VA implementation in `studio/generation.py`; the Flask layer only serves the UI and JSON/file routes.
+- Routes: `/`, `/api/status`, `/api/generate`, `/api/cancel`, and `/outputs/<filename>`.
+- MP4 output delivery must preserve browser byte-range requests for seeking and playback.
+- Keep the 16:9, 9:16, and 1:1 aspect-ratio presets visually consistent: three equal-width buttons in one grid, with the active preset highlighted. Do not make portrait a full-width special-case button.
+- Keep CSS and JavaScript out of Python source. Use Flask `render_template()` and `url_for('static', ...)`.
+- Validate Python syntax and Flask route/template behavior before pushing app-layer changes; do not claim local GPU generation is tested by a web-layer smoke test.
