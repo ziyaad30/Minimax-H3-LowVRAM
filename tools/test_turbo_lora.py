@@ -61,9 +61,9 @@ def expected_inventory() -> set[str]:
     return keys
 
 
-def validate_checkpoint(path: Path) -> tuple[int, dict]:
+def validate_checkpoint(path: Path) -> tuple[dict[int, int], dict]:
     expected = expected_inventory()
-    ranks: set[int] = set()
+    rank_counts: dict[int, int] = {}
     with safe_open(str(path), framework="pt", device="cpu") as file:
         actual = set(file.keys())
         missing = sorted(expected - actual)
@@ -104,17 +104,16 @@ def validate_checkpoint(path: Path) -> tuple[int, dict]:
                     alpha = float(file.get_tensor(alpha_key).float().item())
                     if not math.isfinite(alpha) or alpha <= 0:
                         raise ValueError(f"{alpha_key}: invalid alpha {alpha}")
-                    ranks.add(a_shape[0])
+                    rank_counts[a_shape[0]] = rank_counts.get(a_shape[0], 0) + 1
                     checked += 1
 
         metadata = file.metadata() or {}
 
-    if len(ranks) != 1:
-        raise ValueError(f"Expected one consistent LoRA rank; found {sorted(ranks)}")
-    rank = next(iter(ranks))
-    if rank < 1:
-        raise ValueError(f"Invalid LoRA rank: {rank}")
-    return rank, {"pairs": checked, "tensors": len(expected), "metadata": metadata}
+    if not rank_counts or any(rank < 1 for rank in rank_counts):
+        raise ValueError(f"Invalid LoRA rank inventory: {rank_counts}")
+    # ComfyUI checkpoints may use different ranks for different projections.
+    # Scaling is per adapter pair: alpha / that pair's own rank.
+    return rank_counts, {"pairs": checked, "tensors": len(expected), "metadata": metadata}
 
 
 @torch.inference_mode()
@@ -216,10 +215,13 @@ def main() -> int:
 
     size_gib = args.lora.stat().st_size / 2**30
     log(f"Checkpoint size={size_gib:.2f} GiB; validating safetensors on CPU")
-    rank, inventory = validate_checkpoint(args.lora)
+    rank_counts, inventory = validate_checkpoint(args.lora)
+    rank_summary = ", ".join(
+        f"rank {rank}: {count} pairs" for rank, count in sorted(rank_counts.items())
+    )
     log(
         f"INVENTORY PASS | {inventory['pairs']} projection pairs "
-        f"({NUM_BLOCKS} DiT + 2 token-refiner blocks), rank={rank}, "
+        f"({NUM_BLOCKS} DiT + 2 token-refiner blocks), {rank_summary}, "
         f"tensors={inventory['tensors']}"
     )
     log(f"Metadata: {inventory['metadata'] or 'none'}")
@@ -251,7 +253,7 @@ def main() -> int:
 
     elapsed = time.perf_counter() - started
     log(
-        f"PASS | schema={inventory['pairs']} pairs rank={rank}; "
+        f"PASS | schema={inventory['pairs']} pairs ({rank_summary}); "
         f"real_block=4/4 projections; elapsed={elapsed:.1f}s"
     )
     log(
