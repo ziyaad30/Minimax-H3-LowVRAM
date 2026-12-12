@@ -977,3 +977,23 @@ This test extends the successful real-QKV/attention test by loading all four blo
 Important limitations are printed by the test and must remain explicit: hidden states are synthetic; AdaLN modulation is not applied; multimodal RoPE and exact FL2VA packed positions are not applied; timestep conditioning, denoising, VAEs, and media generation are absent. Therefore a pass validates a larger real-weight component workload and its memory footprint, not an architecturally complete DiT block.
 
 The next result should be used to decide whether the real projection/attention/FFN working set remains safe on 4 GB VRAM. Keep resolution and frame count unchanged. Do not start a 50-block or denoising test based solely on this component pass.
+
+## Real block-0 projection + attention + FFN component test — passed
+
+User ran `tools/test_real_block0_components.py` on the GTX 1650 at the fixed 512x288 / 121-frame / 5,268-row workload.
+
+Measured:
+- Total elapsed: 4.924 s.
+- QKV Q4_K CPU decode: 0.86 s.
+- Attention output Q4_K CPU decode: 0.33 s.
+- MLP FC1 Q4_K CPU decode: 1.27 s.
+- MLP FC2 Q4_K CPU decode: 0.58 s.
+- Chunked SDPA completed all 42 chunks.
+- Attention output projection and both FFN projections completed.
+- Residual state passed finite-value validation.
+- Peak CUDA allocation: 1,268.6 MB.
+- Final synthetic hidden-state mean checksum: 1.07498979.
+
+This is the broadest real-weight block-0 component test so far and shows that all four large Q4_K projection matrices plus chunked attention/FFN can be executed in a bounded VRAM footprint at the target sequence length. It remains a synthetic-hidden-state test, not a faithful MiniMax-H3 transformer block. The script explicitly omits AdaLN modulation, multimodal RoPE, true FL2VA packed positions/order, timestep conditioning, denoising, text encoder, VAE, and media output. The measured 4.924 seconds is one synthetic component pass, not per-step or per-frame generation speed.
+
+Next: validate the missing block semantics using the pinned public VeOmni MiniMax-H3 implementation and the GGUF's rank-8 AdaLN representation. In particular, derive exact AdaLN modulation ordering/shapes and exact multimodal RoPE position construction before integrating them. Do not infer these semantics from tensor names or the current synthetic test. Keep the same 512x288 / 121-frame target; no resolution increase.
