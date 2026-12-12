@@ -1063,3 +1063,16 @@ Interpretation of the reported `unique_t=2`: this is the number of distinct moda
 Important limitations: the text length is illustrative; hidden states are synthetic; the test computes RoPE frequencies but does not apply rotary embedding to real projected Q/K; it does not run the Q4_K attention/FFN projections, complete block, denoising loop, VAE, or media generation.
 
 Next correctness gate: inspect and reproduce the pinned implementation's exact partial-RoPE operator convention (rotation layout, frequency broadcasting and dtype) before combining it with the already-passing real Q4_K block-0 projections and rank-8 AdaLN. Then run one integrated block-0 pass with real weights, packed token tags, per-modality AdaLN, applied multimodal RoPE, chunked SDPA and FFN. Keep 512x288 / 121 frames; do not increase resolution or claim end-to-end feasibility from the current metadata pass.
+
+
+## Integrated block-0 RoPE + rank-8 AdaLN test added
+
+Added temporary PyCharm test `tools/test_integrated_block0_rope_adaln.py` on main. It combines the previously separate real block-0 component test with the released partial-RoPE operator convention and real rank-8 AdaLN tensors:
+- Uses actual block-0 Q4_K QKV, attention-output, MLP-FC1 and MLP-FC2 matrices.
+- Uses actual BF16 block-0 RMSNorm and Q/K norm vectors.
+- Loads actual `adaln_t_table`, block-0 rank-8 AdaLN weight and bias; selects video/text/audio modulation rows using the released modality order (video=0, text=1, audio=2) and separate illustrative video/audio timesteps.
+- Builds the existing no-keyframe packed positions and 3-axis RoPE frequencies for the fixed 5,268-row workload.
+- Applies exact VeOmni partial RoPE convention: rotate only the first 96 channels of each 128-dimension head; split that prefix into two 48-channel halves; rotate with [-second, first]; pass the final 32 channels through unchanged. RoPE tables are cast to Q/K activation dtype before applying.
+- Runs chunked SDPA, attention output projection, gated residual, modality-conditioned MLP input, real gated FFN projections and gated residual.
+
+The test deliberately uses synthetic hidden states and illustrative 256 text rows. It is an integration correctness/performance gate for one block, not a complete model or generation proof. It does not run token refinement, all 50 blocks, denoising, final output heads, VAE or media generation. Keep the target at 512x288 / 121 frames. Run the test and record its actual VRAM/runtime before proceeding.
