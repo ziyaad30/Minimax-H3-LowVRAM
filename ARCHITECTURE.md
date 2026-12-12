@@ -1236,3 +1236,15 @@ The local GGUF metadata confirms both modality patch projections are F32:
 Added `load_fl2va_input_projections` in `studio/packing.py`. It reads only these four small F32 tensors, reshapes their payloads into logical PyTorch [out,in] layout, and loads two FP32 linear modules. The existing `assemble_joint_embeddings` now has a compatible loader for the real GGUF projections; it patchifies video latents, packs audio latents, projects each modality, and scatters text/audio/video rows into the established packed sequence.
 
 Added `tools/test_fl2va_input_projections.py`. It uses small synthetic latent tensors and the actual GGUF projection weights to verify finite projected rows, modality shapes, text-row preservation and packed output shape. This does not validate VAE latents, 121-frame temporal mapping, exact RoPE application, transformer blocks or generation. The test intentionally uses a small sequence to isolate input projections.
+
+
+## Real text + modality embeddings into block 0 — test added
+
+Added `tools/test_real_embeddings_block0.py` as the next integration test. It executes the full front-end chain:
+1. Proven Qwen3-VL + ClipProj text encoder, with encoder unload after encoding.
+2. Actual GGUF `condition_proj`, both token-refiner blocks and final norm.
+3. Actual F32 video/audio patch projections.
+4. Full target token geometry for 512x288 / 121 frames: video latent geometry (32,18,32), 4,608 video patch rows and 404 stereo audio rows. Text length is measured from the real prompt at runtime.
+5. Real block-0 Q4_K projections, BF16 norms, rank-8 AdaLN and packed 3-axis RoPE.
+
+The video and audio latent *values* remain seeded synthetic tensors; only their target shapes/row counts are real at this stage. This test is therefore the first integrated real-text/real-checkpoint-block execution, not a VAE or generation test. It does not validate all 50 blocks, final heads or decoding. It reports actual text token count, total sequence length, CUDA peak and elapsed time.
