@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two-block sequential streaming test with real MiniMax-H3 GGUF weights.
+"""Sequential tile-on-demand streaming diagnostic with real MiniMax-H3 GGUF weights.
 
 Temporary engineering test only. Studio must never import or invoke tools/.
 Keeps the live hidden state on CUDA while decoding, executing, and releasing
@@ -63,7 +63,24 @@ def memory_snapshot() -> str:
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
         total_gb = status.ullTotalPhys / 1024**3
         used_gb = total_gb - status.ullAvailPhys / 1024**3
-        return f"system_ram={used_gb:.1f}/{total_gb:.1f} GiB"
+        class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+                ("PrivateUsage", ctypes.c_size_t),
+            ]
+        counters = PROCESS_MEMORY_COUNTERS_EX()
+        counters.cb = ctypes.sizeof(counters)
+        handle = ctypes.windll.kernel32.GetCurrentProcess()
+        ok = ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
+        if ok:
+            ws = counters.WorkingSetSize / 1024**3
+            private = counters.PrivateUsage / 1024**3
+            return f"system={used_gb:.1f}/{total_gb:.1f}GiB proc_ws={ws:.2f}GiB private={private:.2f}GiB"
+        return f"system={used_gb:.1f}/{total_gb:.1f}GiB proc_metrics=unavailable"
     except Exception:
         return "system_ram=unavailable"
 
@@ -225,9 +242,12 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
     del shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp
     gc.collect()
     try:
-        ctypes.windll.kernel32.SetProcessWorkingSetSize(ctypes.windll.kernel32.GetCurrentProcess(), -1, -1)
+        process = ctypes.windll.kernel32.GetCurrentProcess()
+        ctypes.windll.kernel32.SetProcessWorkingSetSize(process, -1, -1)
+        ctypes.windll.psapi.EmptyWorkingSet(process)
     except Exception:
         pass
+    log(f"block {block_id}: released temporaries | {memory_snapshot()}")
 
     return next_hidden
 
@@ -271,7 +291,7 @@ def main() -> None:
         hidden = execute_block(block_id, tensor_map, hidden, cos, sin, adaln_table, adaln_indices)
     torch.cuda.synchronize()
     checksum = float(hidden.double().sum().item())
-    log(f"[5/5] TWO-BLOCK STREAM PASS | blocks={BLOCK_IDS} | seq={seq} | output={tuple(hidden.shape)} | checksum={checksum:.6f} | peak_cuda={torch.cuda.max_memory_allocated()/1024**2:.1f} MB | {memory_snapshot()}")
+    log(f"STREAM PASS | blocks={BLOCK_IDS} | seq={seq} | output={tuple(hidden.shape)} | checksum={checksum:.3f} | peak_cuda={torch.cuda.max_memory_allocated()/1024**2:.0f}MB | {memory_snapshot()}")
     del reader, tensor_map, hidden, cos, sin, positions, inv_freq, adaln_table, adaln_indices
     gc.collect()
     torch.cuda.empty_cache()
