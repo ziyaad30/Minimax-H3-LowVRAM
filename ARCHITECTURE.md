@@ -584,3 +584,17 @@ Peak CUDA allocation continues to rise with sequence length: 1417.5 MiB at 4096 
 The temporary reference test is configured for 6144 packed tokens, with video/text/audio modality tags cycling and a 192-column synthetic spatial position grid. It retains the same real block-0 weights, Q4_K-to-FP32 active-block cache and attention implementation.
 
 This is a 20% increment over the 5120-token pass (1770.7 MiB peak CUDA allocation). Run `tools/test_block0_reference.py` in PyCharm. Check total GPU memory in Task Manager or `nvidia-smi` before starting; stop if total use approaches 3.5 GiB, leaving headroom below the 4 GiB device limit. Also watch system RAM and paging.
+
+
+### Block-0 sequence scaling — 6144 tokens PASS
+
+User-run result:
+```text
+active-block decode_ms=936
+H3 block-0 real-weight execution: PASS | seq=6144 | modalities=video,text,audio | output=(6144, 5376) | checksum=-11077553.902614 | peak_vram_mb=2119.9
+Resident host FP32 projections=1.436 GiB
+```
+
+The 6144-token mixed-modality real-weight block-0 test completed in 5.2 seconds total. Peak CUDA allocation was 2119.9 MiB; active-block FP32 host projections remained 1.436 GiB. Output validation passed. This is still a single-block test with deterministic synthetic inputs, not full-model inference.
+
+Next target: 7168 tokens (about a 16.7% increment). At this point the measured PyTorch peak is already 2.12 GiB, so the run must be stopped if total device usage approaches 3.5 GiB. Leave room for desktop display and CUDA context allocations.
