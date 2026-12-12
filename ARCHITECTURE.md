@@ -924,3 +924,20 @@ Architecture source cross-checks:
   `.../minimax_h3_core/minimax_h3_dit.py`,
   `.../minimax_h3_core/packed_sequence.py`.
 
+## 512x288 five-second synthetic attention benchmark
+
+User ran `tools/bench_fl2va_attention.py` on the GTX 1650 (compute capability 7.5) using 121 frames at 24 FPS, a 512x288 canvas, 32 video latent frames, 4,608 video patch tokens, 404 stereo-audio rows, and an illustrative 256 text rows. The resulting synthetic attention sequence was 5,268 tokens, with 56 heads × 128 dimensions and FP16 Q/K/V.
+
+All exact query-chunked SDPA configurations passed:
+
+| Query chunk | Elapsed | Peak CUDA allocation |
+|---:|---:|---:|
+| 64 | 1.309 s | 289.0 MB |
+| 128 | 1.263 s | 290.1 MB |
+| 256 | 1.263 s | 291.6 MB |
+
+Initial engineering default: query chunk 128. It matched the fastest measured time while using less peak memory than 256. There is no meaningful speed benefit to the larger chunk in this measurement.
+
+This is a useful feasibility result: the isolated FP16 SDPA operation at the estimated 512x288 packed sequence fits comfortably in GPU memory. It is not a real model attention pass. Q/K/V were random synthetic tensors; no GGUF weights, QKV projection, QK normalization, multimodal RoPE, denoising block, text encoder, VAE, or generation loop was loaded. The 256 text rows remain illustrative and must be replaced by the actual conditioning length once the encoder path is implemented.
+
+The older preliminary five-second workload estimate above used a different 124-frame / 37-video-latent assumption and should not be used for the current target. The current controlled target is 121 frames (approximately 5.042 seconds) and the corrected packed-shape formulas documented later in this file. Keep all follow-up tests at 512x288 and 121 frames until this target is validated with real checkpoint projections and model operations.
