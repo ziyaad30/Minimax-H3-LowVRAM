@@ -28,9 +28,7 @@ from studio.text_encoder import encode_prompt, close_cached_encoder
 from studio.text_conditioning import refine_text_embeddings
 from studio.model_forward import H3ModelForward
 from studio.sampler import JointFlowSampler
-from studio.h3_native.vae import TemporalPlan
-from studio.video_vae import H3VideoDecoder
-from studio.audio_vae import H3AudioDecoder, SAMPLE_RATE, SAMPLES_PER_LATENT
+from studio.memory import host_memory_snapshot, cuda_memory_snapshot
 
 PROMPT = "A cinematic wide shot of a coastal city at sunrise, waves moving along the shore."
 SEED = 20261212
@@ -38,6 +36,26 @@ SEED = 20261212
 
 def log(start: float, message: str) -> None:
     print(f"[{time.perf_counter()-start:6.1f}s] {message}", flush=True)
+
+
+def log_memory(start: float, stage: str) -> None:
+    host = host_memory_snapshot()
+    cuda = cuda_memory_snapshot()
+    if host.get("available"):
+        host_text = (
+            f"RSS={host['process_rss_mib']:.0f}MiB "
+            f"available={host['system_available_mib']:.0f}MiB"
+        )
+    else:
+        host_text = "host=n/a"
+    if cuda.get("available"):
+        cuda_text = (
+            f"CUDA allocated={cuda['allocated_mib']:.0f}MiB "
+            f"reserved={cuda['reserved_mib']:.0f}MiB"
+        )
+    else:
+        cuda_text = "CUDA=n/a"
+    log(start, f"MEMORY {stage} | {host_text} | {cuda_text}")
 
 
 def main() -> None:
@@ -57,6 +75,8 @@ def main() -> None:
             raise FileNotFoundError(path)
 
     frames, fps = DEFAULT_FRAMES, DEFAULT_FPS
+    # TemporalPlan computes geometry only; no VAE checkpoint/model is loaded here.
+    from studio.h3_native.vae import TemporalPlan
     plan = TemporalPlan.of_frames(frames)
     video_shape = (1, 24, plan.latent_t, DEFAULT_HEIGHT // 16, DEFAULT_WIDTH // 16)
     audio_t = round(frames / fps * AUDIO_LATENT_RATE)
@@ -76,6 +96,9 @@ def main() -> None:
     )
     close_cached_encoder()
     log(started, f"Prompt encoder output={tuple(text_states.shape)}")
+    # encode_prompt's temporary Llama instance is closed in its finally block.
+    # This checkpoint verifies whether its host allocations actually disappear.
+    log_memory(started, "AFTER QWEN/LLAMA CLOSE")
 
     log(started, "2/4 Apply real GGUF condition projection and token refiners")
     text_embeddings = refine_text_embeddings(text_states, DIFFUSION_MODEL_PATH, device="cuda")
@@ -85,6 +108,7 @@ def main() -> None:
     gc.collect()
     torch.cuda.empty_cache()
     log(started, f"Refined conditioning={tuple(text_embeddings.shape)}")
+    log_memory(started, "AFTER CONDITIONING REFINERS")
 
     generator = torch.Generator(device="cpu").manual_seed(SEED)
     video_noise = torch.randn(video_shape, generator=generator)
@@ -117,6 +141,7 @@ def main() -> None:
             text_embeddings, video_shape, audio_shape,
             model_path=DIFFUSION_MODEL_PATH, progress_callback=on_model_progress,
         ) as model:
+            log_memory(started, "TRANSFORMER CONSTRUCTED")
             del text_embeddings
             gc.collect()
             torch.cuda.empty_cache()
@@ -144,6 +169,12 @@ def main() -> None:
     if not bool(torch.isfinite(result.video).all()) or not bool(torch.isfinite(result.audio).all()):
         raise FloatingPointError("Denoised latents contain NaN/Inf")
     log(started, f"DENOISING PASS | video={tuple(result.video.shape)} audio={tuple(result.audio.shape)}")
+    log_memory(started, "TRANSFORMER CLOSED; BEFORE ANY VAE LOAD")
+
+    # Import decoder implementations only now; neither VAE module/checkpoint is
+    # initialized or loaded during text encoding, conditioning, or denoising.
+    from studio.video_vae import H3VideoDecoder
+    from studio.audio_vae import H3AudioDecoder, SAMPLE_RATE, SAMPLES_PER_LATENT
 
     log(started, "4/4 Decode real sampler outputs with production Video VAE")
     video_decoder = H3VideoDecoder(VIDEO_VAE_PATH)
