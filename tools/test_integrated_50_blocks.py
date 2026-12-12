@@ -111,7 +111,7 @@ def diagnose_stage(run_start: float, block_id: int, stage: str, tensor: torch.Te
         raise FloatingPointError(f"Block {block_id} {stage}: non-finite tensor")
     mean_abs = float(tensor.abs().mean().item())
     max_abs = float(tensor.abs().max().item())
-    if max_abs > 10.0 or block_id >= 45:
+    if max_abs > 10000.0:
         log(run_start, f"DIAG B{block_id:02d} {stage} | mean_abs={mean_abs:.5g} "
                        f"max_abs={max_abs:.5g}")
 
@@ -148,7 +148,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
                   table: torch.Tensor, modality: torch.Tensor,
                   timestep_video: float, timestep_audio: float,
                   run_start: float) -> torch.Tensor:
-    log(run_start, f"block {block_id:02d}/49 | loading real block tensors | {memory_snapshot()}")
+    block_start = time.perf_counter()
     raw_weights: dict[str, np.ndarray] = {}
     for suffix, (out_dim, in_dim) in PROJECTIONS.items():
         name = f"blocks.{block_id}.{suffix}"
@@ -176,7 +176,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     attn_input = normed * (1.0 + scale_a) + shift_a
     qkv = project_stream(
         attn_input, raw_weights["attn.qkv_proj.weight"],
-        3 * ATTN, HIDDEN, f"B{block_id:02d}-QKV", run_start
+        3 * ATTN, HIDDEN, f"B{block_id:02d}-QKV", run_start, verbose=False
     )
     del normed, attn_input
     q, k, v = qkv.split(ATTN, dim=-1)
@@ -196,15 +196,12 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
         attended[:, :, q0:q1] = F.scaled_dot_product_attention(
             q[:, :, q0:q1], k, v, dropout_p=0.0, is_causal=False
         )
-        if chunk_id % 14 == 0 or chunk_id == chunk_count:
-            torch.cuda.synchronize()
-            log(run_start, f"block {block_id:02d} SDPA={chunk_id}/{chunk_count} "
-                           f"cuda={torch.cuda.memory_allocated()/1024**2:.0f}MB")
+        # Deliberately quiet: report only block summaries and instability diagnostics.
     attended = attended.squeeze(0).transpose(0, 1).reshape(SEQ, ATTN)
     del q, k, v
     attn_out = project_stream(
         attended, raw_weights["attn.out_proj.weight"],
-        HIDDEN, ATTN, f"B{block_id:02d}-ATTN-OUT", run_start
+        HIDDEN, ATTN, f"B{block_id:02d}-ATTN-OUT", run_start, verbose=False
     )
     del attended
     diagnose_stage(run_start, block_id, "attn_branch", attn_out)
@@ -220,7 +217,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     del normed
     fc1 = project_stream(
         mlp_input, raw_weights["mlp.fc1.weight"],
-        2 * FFN, HIDDEN, f"B{block_id:02d}-MLP-FC1", run_start
+        2 * FFN, HIDDEN, f"B{block_id:02d}-MLP-FC1", run_start, verbose=False
     )
     del mlp_input
     gate, up = fc1.chunk(2, dim=-1)
@@ -229,7 +226,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     del fc1, gate, up
     ff_out = project_stream(
         ff_hidden, raw_weights["mlp.fc2.weight"],
-        HIDDEN, FFN, f"B{block_id:02d}-MLP-FC2", run_start
+        HIDDEN, FFN, f"B{block_id:02d}-MLP-FC2", run_start, verbose=False
     )
     del ff_hidden
     diagnose_stage(run_start, block_id, "ffn_branch", ff_out)
@@ -245,8 +242,8 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor,
     max_abs = float(next_hidden.abs().max().item())
     checksum = float(next_hidden.double().mean().item())
     peak = torch.cuda.max_memory_allocated() / 1024**2
-    log(run_start, f"block {block_id:02d}/49 PASS | mean_abs={mean_abs:.5g} "
-                   f"max_abs={max_abs:.5g} checksum={checksum:.7g} "
+    log(run_start, f"BLOCK {block_id + 1:02d}/50 PASS | {time.perf_counter()-block_start:.1f}s "
+                   f"mean_abs={mean_abs:.4g} max_abs={max_abs:.4g} "
                    f"peak_cuda={peak:.0f}MB | {memory_snapshot()}")
 
     del raw_weights, norm1, norm2, q_norm, k_norm
@@ -309,9 +306,7 @@ def main() -> None:
             gc.collect()
             torch.cuda.empty_cache()
             trim_ok = trim_host_working_set()
-            log(run_start, f"MEMORY TRIM after block {block_id:02d} | "
-                           f"trim_ok={trim_ok} cuda_reserved={torch.cuda.memory_reserved()/1024**2:.0f}MB "
-                           f"| {memory_snapshot()}")
+            # Memory trimming is silent; the next block summary reports current usage.
 
     torch.cuda.synchronize()
     finite = bool(torch.isfinite(hidden).all().item())
