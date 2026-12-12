@@ -122,3 +122,10 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 - The UI reports total system RAM used/total and available memory, with process RSS as supporting detail.
 - GPU reporting uses device-wide used/free/total memory plus PyTorch allocated/reserved values. CUDA telemetry is sampled only after the CUDA context is initialized, avoiding an unnecessary context initialization just to paint an idle dashboard.
 - Telemetry is observational and does not call CUDA synchronize; it must not interfere with the production block-trimming cadence or VAE load ordering.
+
+
+## 2026-12-12 — Activity and portrait preset corrections
+
+- Removed the ETA field; H3 Studio does not have a reliable generation-time estimate yet and must not display a misleading placeholder.
+- Initialize the active generation step at 1 of N immediately when generation starts. The UI also guards against rendering step zero as a dash while the first progress callback is pending.
+- Keep the 9:16 portrait preset as a prominent full-width `9:16 VERTICAL · SHORTS / REELS` button selecting 288×512; preserve landscape and square presets.
