@@ -44,7 +44,7 @@ textarea{height:112px;resize:vertical;padding:11px 12px;line-height:1.65;font:12
 .rule{height:1px;background:var(--line);margin:17px 0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:9px}.field{height:36px;padding:0 10px;font:11px var(--mono)}
 .select{height:36px;padding:0 9px;font:10px var(--mono)}
-.presets{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}.preset{background:#19161e;border:1px solid #39323e;border-radius:5px;color:#aaa1af;padding:6px 8px;font:8px var(--mono);letter-spacing:.3px}.preset.active,.preset:hover{color:var(--pink2);border-color:#98446e;background:#2b1b29}
+.presets{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}.preset{background:#19161e;border:1px solid #39323e;border-radius:5px;color:#aaa1af;padding:6px 8px;font:8px var(--mono);letter-spacing:.3px}.preset.active,.preset:hover{color:var(--pink2);border-color:#98446e;background:#2b1b29}.preset.portrait{border-color:#70415d;color:#e9a5c7}
 .range-line{display:flex;align-items:center;justify-content:space-between;margin:12px 0 7px}.range-line .label{margin:0}.range-line b{font:10px var(--mono);color:#f0e8f1}.stepper{display:flex;align-items:center;background:var(--field);border:1px solid #39323e;border-radius:6px;overflow:hidden}.stepper button{width:29px;height:32px;border:0;background:transparent;color:var(--pink2);font-size:17px}.stepper input{width:39px;border:0;border-radius:0;text-align:center;padding:0;font:11px var(--mono)}
 .settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.setting{min-width:0}.setting .label{margin-top:0}.setting select,.setting input{height:35px}
 .switch-row{display:flex;align-items:center;justify-content:space-between;margin-top:13px;color:#c8bfcc;font-size:10px}.switch{appearance:none;width:31px;height:17px;background:#49424d;border-radius:20px;position:relative;cursor:pointer;transition:.2s}.switch:before{content:"";position:absolute;width:11px;height:11px;top:3px;left:3px;background:#ddd4df;border-radius:50%;transition:.2s}.switch:checked{background:#92365f}.switch:checked:before{left:17px;background:white}
@@ -95,9 +95,9 @@ footer{display:flex;justify-content:space-between;padding:19px 0 15px;color:#655
    <div><label class="label">WIDTH</label><input class="field" id="width" type="number" value="512" step="32"></div>
    <div><label class="label">HEIGHT</label><input class="field" id="height" type="number" value="288" step="32"></div>
   </div>
-  <div class="presets"><button class="preset active" data-w="512" data-h="288">16:9 LANDSCAPE</button><button class="preset" data-w="288" data-h="512">9:16 PORTRAIT</button><button class="preset" data-w="512" data-h="512">1:1 SQUARE</button></div>
+  <div class="presets"><button class="preset active" data-w="512" data-h="288">16:9 LANDSCAPE</button><button class="preset portrait" data-w="288" data-h="512">9:16 PORTRAIT · SHORTS / REELS</button><button class="preset" data-w="512" data-h="512">1:1 SQUARE</button></div>
   <div class="two" style="margin-top:13px">
-   <div class="setting"><label class="label">DURATION</label><select class="select" id="duration"><option value="124">~5 SEC · 124 FRAMES</option><option value="192">8 SEC · 192 FRAMES</option><option value="243">10 SEC · 243 FRAMES</option><option value="362">15 SEC · 362 FRAMES</option><option value="481">20 SEC · EXPERIMENTAL</option></select></div>
+   <div class="setting"><label class="label" for="duration">DURATION · SECONDS</label><input class="field" id="duration" type="number" value="5" min="1" max="20" step="1"></div>
    <div class="setting"><label class="label">FRAME RATE</label><select class="select"><option>24 FPS</option></select></div>
   </div>
   <div class="rule"></div>
@@ -151,21 +151,23 @@ footer{display:flex;justify-content:space-between;padding:19px 0 15px;color:#655
 <script>
 const $=id=>document.getElementById(id);
 $('prompt').addEventListener('input',()=> $('chars').textContent=$('prompt').value.length);
-document.querySelectorAll('.preset').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.preset').forEach(x=>x.classList.remove('active'));b.classList.add('active');$('width').value=b.dataset.w;$('height').value=b.dataset.h;$('dimensions').textContent=b.dataset.w+' × '+b.dataset.h+' PX'}));
-function updateDuration(){const n=+$('duration').value;$('duration-readout').textContent=n+' FRAMES · '+(n/24).toFixed(1)+' SEC'}
-$('duration').addEventListener('change',updateDuration);
+document.querySelectorAll('.preset').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.preset').forEach(x=>x.classList.remove('active'));b.classList.add('active');$('width').value=b.dataset.w;$('height').value=b.dataset.h;$('dimensions').textContent=b.dataset.w+' × '+b.dataset.h+' PX';updatePreviewAspect()}));
+function updatePreviewAspect(){const w=Math.max(1,+$('width').value||512),h=Math.max(1,+$('height').value||288);const stage=document.querySelector('.stage');stage.style.aspectRatio=w+'/'+h;stage.style.maxWidth=h>w?'min(100%, 390px)':'100%';stage.style.marginInline='auto'}
+$('width').addEventListener('input',updatePreviewAspect);$('height').addEventListener('input',updatePreviewAspect);
+function updateDuration(){const seconds=Math.max(1,Math.min(20,Math.round(+$('duration').value||5)));const frames=seconds*24;$('duration-readout').textContent=seconds+' SEC · '+frames+' REQUESTED FRAMES';$('duration').setCustomValidity(seconds>=1&&seconds<=20?'':'Choose 1–20 seconds')}
+$('duration').addEventListener('input',updateDuration);
 $('minus').onclick=()=> $('steps').value=Math.max(1,(+$('steps').value||1)-1);
 $('plus').onclick=()=> $('steps').value=Math.min(20,(+$('steps').value||1)+1);
 $('cancel').onclick=()=>{running=false;clearInterval(timer);$('overlay').classList.remove('show');$('live-label').textContent='CANCELLED';$('status').textContent='Preview activity cancelled';};
 let running=false,timer=null,elapsed=0,step=0;
 function clock(s){return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':')}
 $('generate').onclick=()=>{
- if(running)return;running=true;elapsed=0;step=0;const total=Math.max(1,+$('steps').value||8);
- $('overlay').classList.add('show');$('live-label').textContent='RUNNING';$('status').textContent='Preparing local generation…';
+ if(running)return;running=true;elapsed=0;step=0;const total=Math.max(1,Math.min(20,+$('steps').value||8));const seconds=Math.max(1,Math.min(20,Math.round(+$('duration').value||5)));
+ $('overlay').classList.add('show');$('live-label').textContent='RUNNING';$('status').textContent='Preparing '+seconds+' second generation…';
  clearInterval(timer);timer=setInterval(()=>{if(!running)return;elapsed++;if(elapsed%3===0&&step<total)step++;const pct=Math.min(96,Math.round((step/total)*90+(elapsed%3)*2));$('bar').style.width=pct+'%';$('progress-label').textContent=pct+'%';$('elapsed').textContent=clock(elapsed);$('step-readout').textContent=step+' / '+total;$('eta').textContent='PREVIEW';$('status').textContent=step?('Denoising · transformer block '+(Math.min(50,step*6))+'/50'):'Loading models…';$('overlay-text').textContent=step?'DENOISING VIDEO + AUDIO':'PREPARING GENERATION';if(step>=total){running=false;clearInterval(timer);$('bar').style.width='100%';$('progress-label').textContent='100%';$('live-label').textContent='MOCK COMPLETE';$('status').textContent='Mock activity finished — no media was generated';$('overlay').classList.remove('show');$('eta').textContent='—';}},1000);
 };
 $('cancel').onclick=()=>{if(running){running=false;clearInterval(timer);$('overlay').classList.remove('show');$('live-label').textContent='CANCELLED';$('status').textContent='Mock activity cancelled';}};
-updateDuration();
+updateDuration();updatePreviewAspect();
 </script>
 </body></html>"""
 
