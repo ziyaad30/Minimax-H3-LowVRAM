@@ -698,3 +698,19 @@ User-run result: PASS for blocks 0 and 1 in sequence, using one live CUDA hidden
 This confirms the tested two-block cache lifecycle: block 0's FP32 projection cache was released before block 1's cache was decoded, while the CUDA hidden state remained live. It does not establish full 50-block model correctness or generation.
 
 Next gate: repeat the same sequential lifecycle across four blocks (0–3) at 4096 tokens. This checks that host memory does not accumulate across more cache-release cycles. The run should be stopped if system RAM approaches 14 GiB.
+
+## Four-block sequential streaming result (4096 tokens)
+
+User-run result: PASS for blocks 0, 1, 2, and 3 in sequence. The same CUDA hidden state remained live throughout, and each block's FP32 projection cache was released before the next block was decoded.
+
+- All four blocks produced finite outputs with shape [4096, 5376].
+- Per-block Q4_K decode times: 960, 945, 1112, and 1132 ms.
+- CUDA peak remained 1498.1 MB.
+- System RAM began at 11.6 GiB; reached 14.2 GiB during block 3 decode; fell to 12.4 GiB after cache release and final cleanup.
+- Each block cache was 1.436 GiB; memory returned to approximately 12.2–12.5 GiB after each block.
+- Total elapsed time: 16.0 seconds.
+- Final synthetic hidden-state checksum: 9245472.321334.
+
+Conclusion: repeated block-cache release is working across four sequential blocks; no progressive per-block host-cache accumulation was observed. However, the 14.2 GiB peak is too close to the 15.9 GiB physical limit. Do not increase the block count or sequence length at the current eight-worker decode setting.
+
+Next adjustment: reduce decode workers and bounded pending tiles from eight to four. Earlier whole-checkpoint measurements showed four workers were only modestly slower than eight, while reducing concurrent decode working memory. Retest the same four blocks and 4096-token sequence; compare peak system RAM before considering a longer stream.
