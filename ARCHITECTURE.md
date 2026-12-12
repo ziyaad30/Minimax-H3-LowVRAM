@@ -493,3 +493,10 @@ Resident host FP32 projections=1.436 GiB
 The six-token and 64-token tests both pass with the same real block-0 Q4_K projection matrices, BF16 norms, rank-8 AdaLN parameters, QK norms, RoPE and gated SwiGLU path. The 64-token run completed in 1.5 seconds total with 55.3 MiB peak CUDA allocation. This remains deterministic synthetic input and is not a full-model correctness result.
 
 Next test increases the packed sequence to 512 tokens to measure attention/activation scaling on the target 4 GB GPU.
+
+
+### Next block-0 test — 512-token mixed-modality sequence
+
+The temporary reference test is now configured for 512 packed tokens. Modality tags continue cycling video/text/audio, and the synthetic spatial position grid uses 32 columns. The same bounded Q4_K-to-FP32 host cache and real block-0 parameters are retained.
+
+Run `tools/test_block0_reference.py` in PyCharm. Monitor whether SDPA selects a viable CUDA path, peak VRAM, working set and total time. If it fails, capture the exact exception and memory figures; do not reduce model dimensions or silently fall back to a different attention algorithm.
