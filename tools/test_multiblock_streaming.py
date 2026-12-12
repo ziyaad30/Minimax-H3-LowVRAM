@@ -11,8 +11,6 @@ import ctypes
 import gc
 import math
 import time
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -160,8 +158,7 @@ def interpolate_table(table: torch.Tensor, timestep: float) -> torch.Tensor:
 def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor,
                   adaln_table: torch.Tensor, adaln_indices: torch.Tensor) -> torch.Tensor:
     weights: dict[str, np.ndarray] = {}
-    decode_start = time.perf_counter()
-    log(f"[block {block_id}] indexing four mapped Q4_K matrices (tile-on-demand) | {memory_snapshot()}")
+
     for index, (suffix, (out_features, in_features)) in enumerate(TARGETS.items(), 1):
         name = f"blocks.{block_id}.{suffix}"
         tensor = tensor_map.get(name)
@@ -170,11 +167,11 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
         raw = np.asarray(tensor.data).reshape(-1, 144)
         validate_q4k_matrix(raw, out_features, in_features)
         weights[suffix] = raw
-        log(f"[block {block_id}] indexed {index}/4 {suffix} | mapped_q4k={sum(v.nbytes for v in weights.values()) / 1024**3:.3f} GiB")
-        del raw, tensor
-    log(f"[block {block_id}] matrix indexing_ms={(time.perf_counter() - decode_start) * 1000:.0f} | {memory_snapshot()}")
 
-    log(f"[block {block_id}] loading norms and rank-8 AdaLN")
+        del raw, tensor
+
+
+
     norm1 = load_vector(tensor_map, f"blocks.{block_id}.norm1.weight", HIDDEN_SIZE)
     norm2 = load_vector(tensor_map, f"blocks.{block_id}.norm2.weight", HIDDEN_SIZE)
     q_norm = load_vector(tensor_map, f"blocks.{block_id}.attn.q_norm.weight", HEAD_DIM)
@@ -191,7 +188,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
     del aw, ab, adaln_weight, adaln_bias, projected
 
     seq = hidden.shape[0]
-    log(f"[block {block_id}] attention + FFN | live_hidden_cuda={tuple(hidden.shape)}")
+
     residual = hidden
     h = rms_norm(hidden, norm1, NORM_EPS)
     h = h * (1.0 + scale_msa.index_select(0, adaln_indices)) + shift_msa.index_select(0, adaln_indices)
@@ -221,7 +218,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
     if next_hidden.shape != (seq, HIDDEN_SIZE) or not torch.isfinite(next_hidden).all():
         raise FloatingPointError(f"Block {block_id}: invalid output")
     checksum = float(next_hidden.double().sum().item())
-    log(f"[block {block_id}] PASS | checksum={checksum:.6f} | cuda_peak={torch.cuda.max_memory_allocated()/1024**2:.1f} MB | {memory_snapshot()}")
+    log(f"block {block_id}: PASS | checksum={checksum:.3f} | cuda_peak={torch.cuda.max_memory_allocated()/1024**2:.0f} MB | {memory_snapshot()}")
 
     # Release this block's large host FP32 cache before decoding the next one.
     del weights, norm1, norm2, q_norm, k_norm, modulation
@@ -231,7 +228,7 @@ def execute_block(block_id: int, tensor_map, hidden: torch.Tensor, cos: torch.Te
         ctypes.windll.kernel32.SetProcessWorkingSetSize(ctypes.windll.kernel32.GetCurrentProcess(), -1, -1)
     except Exception:
         pass
-    log(f"[block {block_id}] released host projection cache | {memory_snapshot()}")
+
     return next_hidden
 
 
@@ -244,10 +241,10 @@ def main() -> None:
     torch.manual_seed(20261212)
     np.random.seed(20261212)
     torch.cuda.reset_peak_memory_stats()
-    log("[1/5] Opening GGUF and indexing tensors")
+    log(f"Opening H3 GGUF | blocks={len(BLOCK_IDS)} | seq={SEQUENCE_LENGTH}")
     reader = GGUFReader(MODEL_PATH)
     tensor_map = {tensor.name: tensor for tensor in reader.tensors}
-    log(f"[2/5] Preparing {SEQUENCE_LENGTH} mixed-modality tokens | {memory_snapshot()}")
+
     seq = SEQUENCE_LENGTH
     hidden = torch.randn(seq, HIDDEN_SIZE, device="cuda", dtype=torch.float32) * 0.02
     tags = torch.arange(seq, device="cuda", dtype=torch.long).remainder(3)
@@ -268,9 +265,9 @@ def main() -> None:
         raise KeyError("Missing adaln_t_table")
     adaln_table = torch.from_numpy(np.array(table_tensor.data, dtype=np.float32, copy=True).reshape(1025, 8)).cuda()
 
-    log(f"[3/5] Starting sequential block stream: {BLOCK_IDS} | {memory_snapshot()}")
+    log(f"Starting sequential stream | {memory_snapshot()}")
     for index, block_id in enumerate(BLOCK_IDS, 1):
-        log(f"[4/5] Executing block {index}/{len(BLOCK_IDS)} ({block_id})")
+
         hidden = execute_block(block_id, tensor_map, hidden, cos, sin, adaln_table, adaln_indices)
     torch.cuda.synchronize()
     checksum = float(hidden.double().sum().item())
@@ -278,7 +275,7 @@ def main() -> None:
     del reader, tensor_map, hidden, cos, sin, positions, inv_freq, adaln_table, adaln_indices
     gc.collect()
     torch.cuda.empty_cache()
-    log("Released test allocations")
+    log("Cleanup complete")
 
 
 RUN_START = time.perf_counter()
