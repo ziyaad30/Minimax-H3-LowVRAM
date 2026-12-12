@@ -150,3 +150,9 @@ Added `tools/test_real_vae_decoders.py`. It loads the configured real checkpoint
 
 - The portrait preset CSS pseudo-element must escape its double quotes inside the Python double-quoted PAGE string (`content:\"↕ \"`).
 - Keep the embedded page assignment as a single `PAGE = ...` assignment. Run a Python syntax compilation check on `app.py` before pushing UI string changes.
+
+
+## 2026-12-12 — Embed H3 Studio page safely
+
+- The HTML/JavaScript page spans multiple physical source lines. It must use a triple-quoted Python string, not a single-line double-quoted string.
+- Keep CSS/HTML attribute quotes valid without relying on a fragile single-line escape sequence. Run `python -m py_compile app.py` before pushing UI changes.
