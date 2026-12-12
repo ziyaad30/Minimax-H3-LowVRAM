@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>H3 Studio — Local Generation</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="shell">
+<aside class="rail">
+ <div class="logo">H<span>3</span><small>STUDIO</small></div>
+ <div class="rail-bottom"><i class="dot"></i><span class="status-text">LOCAL ENGINE</span></div>
+</aside>
+<main>
+<header class="topbar">
+ <div class="crumb">MINIMAX <span>/</span> H3 STUDIO <span>/</span> TEXT TO VIDEO</div>
+ <div class="top-right"><div class="chip"><i class="dot"></i> LOCAL ENGINE</div><div class="divider-v"></div><div class="chip">GPU <b>GTX 1650 · 4 GB</b></div><div class="divider-v"></div><div class="chip">SYSTEM RAM <b>16 GB</b></div></div>
+</header>
+<section class="hero"><div><div class="eyebrow">LOCAL VIDEO + AUDIO GENERATION&nbsp; / &nbsp;01</div><h1>Bring ideas <em>to motion.</em></h1></div><div class="hero-note"><strong>MINIMAX H3</strong><br>JOINT VIDEO + AUDIO · LOCAL INFERENCE</div></section>
+<section class="workspace">
+ <section class="panel panel-pad">
+  <div class="panel-head"><div class="panel-title"><span class="index">01</span><h2>Create</h2></div><span class="tag">PROMPT</span></div>
+  <label class="label" for="prompt">DESCRIBE YOUR SCENE</label>
+  <textarea id="prompt" placeholder="A cinematic tracking shot through a rain-soaked neon street at night..."></textarea>
+  <div class="prompt-meta"><span>Describe motion, camera and atmosphere.</span><span id="chars">0</span></div>
+  <div class="rule"></div>
+  <div class="panel-head"><div class="panel-title"><span class="index">02</span><h2>Video format</h2></div><span class="tag">OUTPUT</span></div>
+  <div class="two">
+   <div><label class="label">WIDTH</label><input class="field" id="width" type="number" value="512" step="32"></div>
+   <div><label class="label">HEIGHT</label><input class="field" id="height" type="number" value="288" step="32"></div>
+  </div>
+  <div class="presets"><button class="preset active" data-w="512" data-h="288">16:9 LANDSCAPE</button><button class="preset" data-w="288" data-h="512">9:16 PORTRAIT</button><button class="preset" data-w="512" data-h="512">1:1 SQUARE</button></div>
+  <div class="two" style="margin-top:13px">
+   <div class="setting"><label class="label" for="duration">DURATION · SECONDS</label><input class="field" id="duration" type="number" value="5" min="1" max="20" step="1"></div>
+   <div class="setting"><label class="label">FRAME RATE</label><select class="select"><option>24 FPS</option></select></div>
+  </div>
+  <div class="rule"></div>
+  <div class="panel-head"><div class="panel-title"><span class="index">03</span><h2>Generation</h2></div><span class="tag">FL2VA</span></div>
+  <div class="range-line"><label class="label">DENOISING STEPS</label><div class="stepper"><button id="minus">−</button><input id="steps" type="number" value="8" min="1" max="20"><button id="plus">+</button></div></div>
+  <div class="settings-grid">
+   <div class="setting"><label class="label">SAMPLER</label><select class="select" id="sampler"><option value="res_multistep">RES MULTISTEP</option><option value="euler">EULER</option></select></div>
+   <div class="setting"><label class="label">SEED</label><input class="field" type="number" value="-1" id="seed"></div>
+  </div>
+  <div class="switch-row"><span>Joint stereo audio generation</span><input class="switch" type="checkbox" checked></div>
+  <div class="generate-row"><button class="generate" id="generate">✳ &nbsp; GENERATE VIDEO</button><button class="cancel" id="cancel">CANCEL</button></div>
+  <div class="privacy">LOCAL INFERENCE &nbsp;·&nbsp; PROMPTS STAY ON YOUR MACHINE</div>
+ </section>
+
+ <section class="center-col">
+  <div class="panel activity">
+   <div class="activity-top"><div class="activity-title"><span class="index">04</span><h2>Live activity</h2></div><div class="live"><i class="dot"></i><span id="live-label">ENGINE READY</span></div></div>
+   <div class="activity-status"><span id="status">Engine standing by</span><b id="progress-label">0%</b></div>
+   <div class="progress"><div id="bar"></div></div>
+   <div class="activity-foot"><span>ELAPSED <strong id="elapsed">00:00:00</strong></span><span>STEP <strong id="step-readout">1 / 8</strong></span><span>BLOCKS <strong id="block-readout">0 / 400</strong></span><span>DENOISE ETA <strong id="eta">—</strong></span></div>
+  </div>
+  <div class="panel preview">
+   <div class="preview-head"><div class="panel-title"><span class="index">05</span><h2>Video preview</h2></div><span class="tag">VIDEO + AUDIO</span></div>
+   <div class="stage"><div class="stage-mark" id="empty-preview"><div class="stage-glyph">✳</div><div class="stage-copy">YOUR VIDEO WILL APPEAR HERE<br><span>LOCAL GENERATION · MP4 WITH AUDIO</span></div></div><video id="video-output" controls playsinline style="display:none;width:100%;height:100%;object-fit:contain;background:#08070a;position:absolute;inset:0;z-index:1"></video><div class="stage-overlay" id="overlay"><div class="spinner"></div><span id="overlay-text">PREPARING GENERATION</span></div></div>
+   <div class="preview-foot"><span id="dimensions">512 × 288 PX</span><strong id="duration-readout">124 FRAMES · ~5.2 SEC</strong><span>MP4 · WITH AUDIO</span></div>
+  </div>
+ </section>
+
+ <aside class="right-col">
+  <section class="panel panel-pad">
+   <div class="panel-head"><div class="panel-title"><span class="index">07</span><h2>System monitor</h2></div><span class="tag">LIVE</span></div>
+   <div class="metric-grid"><div class="metric"><small>GPU USED</small><b class="pink" id="gpu-memory">— MiB</b></div><div class="metric"><small>SYSTEM RAM USED</small><b id="host-memory">— MiB</b></div><div class="metric"><small>SYSTEM AVAILABLE</small><b id="host-available">— MiB</b></div><div class="metric"><small>ENGINE</small><b class="pink" id="engine-state">READY</b></div></div>
+   <div class="meter"><div class="meter-head"><span>GPU MEMORY USED</span><b id="gpu-memory-detail">WAITING FOR MODEL</b></div><div class="meter-track"><i id="gpu-meter" style="width:0%"></i></div></div>
+   <div class="meter"><div class="meter-head"><span>SYSTEM RAM USAGE</span><b id="host-memory-detail">WAITING FOR MODEL</b></div><div class="meter-track"><i id="host-meter" style="width:0%"></i></div></div>
+   <div class="note">Live memory telemetry is reported by the local generation engine.</div>
+  </section>
+  <section class="panel panel-pad">
+   <div class="panel-head"><div class="panel-title"><span class="index">08</span><h2>Pipeline</h2></div><span class="tag">FL2VA</span></div>
+   <div class="pipeline">
+    <div class="pipe-item"><div class="pipe-icon">⌕</div><div class="pipe-text"><b>Qwen3-VL 4B</b><small>TEXT CONDITIONING</small></div><span class="pipe-state">READY</span></div>
+    <div class="pipe-item"><div class="pipe-icon">◈</div><div class="pipe-text"><b>H3 Transformer</b><small>50 JOINT BLOCKS</small></div><span class="pipe-state">READY</span></div>
+    <div class="pipe-item"><div class="pipe-icon">▧</div><div class="pipe-text"><b>Video VAE</b><small>INT8 CONVROT</small></div><span class="pipe-state">READY</span></div>
+    <div class="pipe-item"><div class="pipe-icon">♫</div><div class="pipe-text"><b>Audio VAE</b><small>STEREO · 32 KHZ</small></div><span class="pipe-state">READY</span></div>
+   </div>
+  </section>
+ </aside>
+</section>
+<footer><span><b>H3 STUDIO</b> &nbsp; LOCAL GENERATION · BETA</span><span>LOW-VRAM WORKSTATION &nbsp;·&nbsp; LOCAL-FIRST DESIGN</span></footer>
+</main>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</body></html>
